@@ -1,0 +1,60 @@
+import asyncio
+
+from app.streaming import build_stream_names, build_combined_url, normalize_market_message, MarketDataHub
+
+
+def test_spot_stream_names_include_scalping_feeds():
+    names=build_stream_names("spot",["BTCUSDT"])
+    assert names==["btcusdt@bookTicker","btcusdt@aggTrade","btcusdt@kline_1m"]
+
+
+def test_futures_streams_are_routed_by_category():
+    public=build_stream_names("futures_public",["BTCUSDT"])
+    market=build_stream_names("futures_market",["BTCUSDT"])
+    assert public==["btcusdt@bookTicker"]
+    assert "btcusdt@markPrice@1s" in market
+    assert "btcusdt@aggTrade" in market
+    assert "btcusdt@kline_1m" in market
+
+
+def test_combined_stream_url_uses_combined_stream_path():
+    url=build_combined_url("wss://stream.binance.com:9443",["btcusdt@aggTrade","ethusdt@bookTicker"])
+    assert url.startswith("wss://stream.binance.com:9443/stream?streams=")
+    assert "btcusdt@aggTrade/ethusdt@bookTicker" in url
+
+
+def test_book_ticker_normalization_calculates_spread_and_imbalance():
+    event=normalize_market_message("spot",{"stream":"btcusdt@bookTicker","data":{
+        "u":1,"s":"BTCUSDT","b":"100","B":"3","a":"101","A":"1"}})
+    assert event["kind"]=="book_ticker"
+    assert event["payload"]["spread_bps"]>0
+    assert event["payload"]["book_imbalance"]==0.5
+
+
+def test_aggregate_trade_normalization_marks_aggressor():
+    event=normalize_market_message("spot",{"stream":"btcusdt@aggTrade","data":{
+        "e":"aggTrade","E":1,"s":"BTCUSDT","p":"100","q":"2","T":1,"m":False}})
+    assert event["kind"]=="agg_trade"
+    assert event["payload"]["aggressor"]=="buy"
+    assert event["payload"]["quote_quantity"]==200
+
+
+def test_futures_mark_price_normalization():
+    event=normalize_market_message("futures_market",{"stream":"btcusdt@markPrice@1s","data":{
+        "e":"markPriceUpdate","E":1,"s":"BTCUSDT","p":"100.5","i":"100","r":"0.0001","T":2}})
+    assert event["kind"]=="mark_price"
+    assert event["payload"]["funding_rate"]==0.0001
+
+
+def test_hub_keeps_latest_and_bounds_subscriber_queue():
+    async def run():
+        hub=MarketDataHub(queue_size=2,history_size=3)
+        queue=hub.subscribe()
+        for i in range(4):
+            await hub.publish({"type":"market_event","market":"spot","symbol":"BTCUSDT",
+                "kind":"agg_trade","payload":{"quote_quantity":i+1,"aggressor":"buy"}})
+        assert queue.qsize()==2
+        assert len(hub.recent)==3
+        assert "spot:BTCUSDT:agg_trade" in hub.latest
+        hub.unsubscribe(queue)
+    asyncio.run(run())
