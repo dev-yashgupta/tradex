@@ -10,6 +10,7 @@ from app.orchestrator import OrbitOrchestrator
 from app.schemas import TradeProposal
 from app.risk import validate_proposal
 from app.paper import execute_paper
+from app.execution import adverse_fill_price
 from app.futures_execution import validate_and_size_futures, open_futures_paper_position
 
 
@@ -123,7 +124,10 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
             price_deviation_pct = abs(proposal.entry_price - current_price) / current_price * 100
             if price_deviation_pct > settings.max_proposal_price_deviation_pct:
                 raise ValueError("Market price moved beyond the allowed proposal deviation; no paper position opened.")
-            proposal = proposal.model_copy(update={"entry_price": current_price})
+            simulated_fill = adverse_fill_price(
+                current_price, proposal.side, settings.paper_slippage_bps,
+            )
+            proposal = proposal.model_copy(update={"entry_price": simulated_fill})
             if proposal.market == "futures":
                 direction = "long" if proposal.side == "buy" else "short"
                 risk = validate_and_size_futures(
