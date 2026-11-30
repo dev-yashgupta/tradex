@@ -92,3 +92,16 @@ class FuturesPaperPosition(Base):
     exit_reason = Column(String(30), nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
     closed_at = Column(DateTime, nullable=True)
+
+
+class BacktestRun(Base):
+    __tablename__ = "backtest_runs"
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String(30), nullable=False)
+    market = Column(String(20), nullable=False)
+    strategy = Column(String(40), nullable=False)
+    interval = Column(String(10), nullable=False)
+    status = Column(String(20), default="completed", nullable=False)
+    request_json = Column(Text, nullable=False)
+    result_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
