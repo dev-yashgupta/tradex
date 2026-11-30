@@ -139,6 +139,8 @@ Token usage is available when returned by the provider. Dollar cost remains unkn
 
 ## One-command Windows 11 setup
 
+Requirements: Python 3.11 or newer, Node.js 20 or newer, and npm. The setup script uses `python.exe` from your Windows PATH; the separate `py` launcher is not required. Python 3.15 is included in backend CI testing.
+
 From the repository root, run:
 
 ```bat
@@ -165,7 +167,7 @@ Close both ORBIT terminal windows to stop the local processes. Live exchange ord
 
 ```powershell
 cd backend
-py -3.11 -m venv .venv
+python -m venv .venv
 .venv\Scripts\Activate.ps1
 pip install -r requirements.txt
 Copy-Item .env.example .env
