@@ -192,6 +192,7 @@ def _metrics(trades: list[dict], starting_balance: float, equity_curve: list[flo
         "average_win": round(sum(winners) / len(winners), 8) if winners else 0.0,
         "average_loss": round(sum(losers) / len(losers), 8) if losers else 0.0,
         "max_drawdown_pct": round(max_drawdown, 5),
+        "drawdown_method": "closed-trade equity curve; intratrade mark-to-market drawdown is not captured",
     }
 
 
@@ -267,7 +268,7 @@ def run_backtest(
                 gross = position["direction"] * (fill - position["entry_price"]) * position["quantity"]
                 closing_fee = fill * position["quantity"] * fee_rate
                 net = gross + position["funding_cashflow"] - position["entry_fee"] - closing_fee
-                equity += gross + position["funding_cashflow"] - closing_fee
+                equity += net
                 trade = {
                     "symbol": symbol, "market": market, "strategy": strategy, "side": "long" if position["direction"] == 1 else "short",
                     "entry_time": position["entry_time"], "exit_time": close_time,
@@ -313,7 +314,7 @@ def run_backtest(
         gross = position["direction"] * (fill - position["entry_price"]) * position["quantity"]
         closing_fee = fill * position["quantity"] * fee_rate
         net = gross + position["funding_cashflow"] - position["entry_fee"] - closing_fee
-        equity += gross + position["funding_cashflow"] - closing_fee
+        equity += net
         trade = {"symbol": symbol, "market": market, "strategy": strategy,
             "side": "long" if position["direction"] == 1 else "short",
             "entry_time": position["entry_time"], "exit_time": int(last["close_time"]),
