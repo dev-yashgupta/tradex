@@ -2,7 +2,7 @@ import asyncio
 import json
 import time
 from contextlib import asynccontextmanager, suppress
-from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect, Request
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
@@ -21,6 +21,7 @@ from app.schemas import BacktestRequest, BacktestCompareRequest, WalkForwardRequ
 from app.walk_forward import run_walk_forward
 from app.exchange_rules import get_symbol_rules
 from app.control import (get_system_control, control_snapshot, pause_system, resume_system, activate_kill_switch, reset_kill_switch)
+from app.portfolio import get_paper_portfolio_snapshot
 from app.schemas import KillSwitchResetRequest
 
 
@@ -450,25 +451,9 @@ async def futures_portfolio(session: AsyncSession=Depends(get_session)):
 
 
 @app.get("/api/paper/portfolio")
-async def paper_portfolio(session: AsyncSession=Depends(get_session)):
-    rows = (await session.execute(select(PaperOrder))).scalars().all()
-    spot_realized = sum(float(r.realized_pnl or 0) for r in rows if r.status == "closed")
-    spot_open = [r for r in rows if r.status == "open"]
-    futures = await futures_paper_portfolio(session)
-    spot_exposure = sum(r.entry_price * r.quantity for r in spot_open)
-    spot_open_fees = sum(float(r.fees_paid or 0) for r in spot_open)
-    equity = (settings.paper_starting_balance + spot_realized + futures["realized_pnl"]
-              + futures["unrealized_pnl"] - futures["open_fees_paid"] - spot_open_fees)
-    return {"starting_balance":settings.paper_starting_balance,"equity":round(equity,2),
-        "available_balance":round(max(0,equity-spot_exposure-futures["margin_used"]),2),
-        "realized_pnl":round(spot_realized+futures["realized_pnl"],2),
-        "unrealized_futures_pnl":futures["unrealized_pnl"],
-        "open_positions":len(spot_open)+futures["open_positions"],
-        "spot_open_exposure":round(spot_exposure,2),"spot_open_fees":round(spot_open_fees,4),
-        "futures_open_notional":futures["open_notional"],
-        "futures_margin_used":futures["margin_used"],
-        "fees_paid":round(sum(float(r.fees_paid or 0) for r in rows)+futures["fees_paid"],4),
-        "funding_cashflow":futures["funding_cashflow"],"mode":"paper"}
+async def paper_portfolio(request: Request, session: AsyncSession=Depends(get_session)):
+    return await get_paper_portfolio_snapshot(session, getattr(request.app.state, "analytics", None))
+
 
 
 @app.post("/api/paper/proposals")
