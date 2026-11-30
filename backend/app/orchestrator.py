@@ -26,6 +26,20 @@ Return a concise summary with market regime, signals reviewed, candidate selecti
 """
 
 
+def _compact_live_signals(live_signals: list[dict], limit: int) -> list[dict]:
+    """Keep execution depth arrays out of model prompts while retaining depth summaries."""
+    compact = []
+    for item in live_signals[:limit]:
+        row = dict(item)
+        features = dict(row.get("features") or {})
+        features.pop("depth_bids", None)
+        features.pop("depth_asks", None)
+        row["features"] = features
+        compact.append(row)
+    return compact
+
+
+
 def _trace(
     *, agent: str, provider: str, model: str, status: str,
     prompt_chars: int = 0, duration_ms: int = 0,
@@ -55,7 +69,7 @@ class OrbitOrchestrator:
         compact = {
             "spot": [c.model_dump() for c in candidates[:8]],
             "futures": futures_candidates[:8],
-            "live_scalping_signals": live_signals[:12],
+            "live_scalping_signals": _compact_live_signals(live_signals, 12),
         }
         tasks: list[tuple[str, Any, str]] = []
         messages: list[AgentMessage] = []
@@ -181,7 +195,7 @@ class OrbitOrchestrator:
         prompt_payload = {
             "spot_scanner_snapshot": [c.model_dump() for c in candidates[:12]],
             "futures_research_snapshot": futures_candidates[:12],
-            "live_streaming_scalping_signals": live_signals[:16],
+            "live_streaming_scalping_signals": _compact_live_signals(live_signals, 16),
             "specialist_reviews": [m.model_dump(mode="json") for m in specialist_messages],
             "prior_memory": memory[-16:],
             "instruction": (
