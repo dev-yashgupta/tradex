@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from app.config import settings
-from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun, AIAgentTrace, AIAgentTrace
+from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun, AIAgentTrace
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.autonomous import run_autonomous_cycle
 from app.paper import execute_paper, monitor_open_paper_orders
@@ -58,6 +58,26 @@ async def paper_position_monitor(analytics: MarketAnalytics):
         await asyncio.sleep(max(2,settings.paper_monitor_interval_seconds))
 
 
+async def open_position_watchlist_worker(supervisor: MarketDataSupervisor):
+    """Refresh priority subscriptions from the durable open-position ledger after restart."""
+    while True:
+        try:
+            async with SessionLocal() as session:
+                spot_symbols = (await session.execute(
+                    select(PaperOrder.symbol).where(PaperOrder.status == "open").distinct()
+                )).scalars().all()
+                futures_symbols = (await session.execute(
+                    select(FuturesPaperPosition.symbol).where(FuturesPaperPosition.status == "open").distinct()
+                )).scalars().all()
+                await supervisor.set_priority_symbols(list(spot_symbols), list(futures_symbols))
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            # Keep the worker alive; the normal volume-ranked watchlist still operates.
+            pass
+        await asyncio.sleep(15)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     await init_db()
@@ -69,9 +89,15 @@ async def lifespan(app: FastAPI):
     if supervisor:
         tasks.append(asyncio.create_task(supervisor.run(), name="orbit-market-data-supervisor"))
         tasks.append(asyncio.create_task(analytics.run(supervisor.hub), name="orbit-market-analytics"))
-    if settings.autonomous_paper_enabled and settings.trading_mode == "paper" and not settings.live_trading_enabled:
-        tasks.append(asyncio.create_task(autonomous_worker(analytics), name="orbit-autonomous-paper-worker"))
+    if settings.trading_mode == "paper" and not settings.live_trading_enabled:
+        # Open positions are monitored even when new autonomous research is disabled/paused.
         tasks.append(asyncio.create_task(paper_position_monitor(analytics), name="orbit-paper-position-monitor"))
+        if supervisor:
+            tasks.append(asyncio.create_task(
+                open_position_watchlist_worker(supervisor), name="orbit-open-position-watchlist"
+            ))
+        if settings.autonomous_paper_enabled:
+            tasks.append(asyncio.create_task(autonomous_worker(analytics), name="orbit-autonomous-paper-worker"))
     app.state.background_tasks = tasks
     yield
     for task in tasks:
