@@ -31,6 +31,20 @@ class BinancePublicMarket:
         candidates.sort(key=lambda x:x.score, reverse=True)
         return candidates[:limit or settings.max_scan_symbols]
 
+    async def get_last_price(self, symbol: str) -> float:
+        symbol = symbol.upper().strip()
+        if not symbol.endswith(settings.quote_asset) or not symbol.isalnum():
+            raise ValueError("Only valid configured quote-asset symbols are supported.")
+        url = f"{settings.binance_http_base.rstrip('/')}/api/v3/ticker/price"
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get(url, params={"symbol": symbol})
+            response.raise_for_status()
+            payload = response.json()
+        price = float(payload.get("price", 0))
+        if price <= 0:
+            raise ValueError("Exchange returned an invalid Spot price.")
+        return price
+
     async def last_prices(self) -> dict[str, float]:
         url = f"{settings.binance_http_base.rstrip('/')}/api/v3/ticker/price"
         async with httpx.AsyncClient(timeout=8) as client:
@@ -75,3 +89,18 @@ class BinancePublicFuturesMarket:
                 "mark_price":float(premium.get("markPrice",price) or price),"score":round(score,3)})
         ranked.sort(key=lambda x:x["score"],reverse=True)
         return ranked[:limit or settings.max_scan_symbols]
+
+
+    async def get_mark_price(self, symbol: str) -> float:
+        symbol = symbol.upper().strip()
+        if not symbol.endswith(settings.quote_asset) or not symbol.isalnum():
+            raise ValueError("Only valid configured quote-asset perpetual symbols are supported.")
+        url = f"{settings.binance_futures_http_base.rstrip('/')}/fapi/v1/premiumIndex"
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get(url, params={"symbol": symbol})
+            response.raise_for_status()
+            payload = response.json()
+        price = float(payload.get("markPrice", 0))
+        if price <= 0:
+            raise ValueError("Exchange returned an invalid Futures mark price.")
+        return price
