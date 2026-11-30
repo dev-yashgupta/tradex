@@ -1,0 +1,40 @@
+# TradeX / ORBIT implementation roadmap
+
+This roadmap is the source of truth for the step-by-step build. Each stage is committed to `main`, tested, and then marked complete only when its code and verification exist.
+
+## Product boundary
+
+- Goal: autonomous multi-agent crypto research and paper trading with a live dashboard.
+- Runtime: local development on Windows 11; 8 GB RAM / i5 or Ryzen 5 class machine.
+- Exchange data: Binance public Spot and USDⓈ-M Futures APIs.
+- AI: provider APIs; no locally trained or hosted model.
+- Trading: fully autonomous paper trading only during development. Live order execution remains out of scope until a separate safety, testnet, account-eligibility, and security review.
+
+## Build stages
+
+| Stage | Scope | Status |
+|---|---|---|
+| 0 | Repository audit, architecture, safety boundaries and reproducible CI | In progress |
+| 1 | Core hardening: configuration validation, provider health, feed freshness, position sizing, portfolio ledger and DB migrations | In progress |
+| 2 | Binance market data: REST, routed WebSockets, candle warm-up, normalized market events | Implemented; live integration still needs local verification |
+| 3 | Agent runtime: specialist roles, tool allow-list, task/event trace, memory, budgets and failure handling | Partial; improve state machine and tests |
+| 4 | Strategy research: indicator signals, paper execution, historical backtests and report persistence | Partial; execution assumptions need stronger validation |
+| 5 | Walk-forward validation and bounded parameter research with untouched test windows | Next |
+| 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | Pending |
+| 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | Pending |
+| 8 | Integration/end-to-end tests, security review, local packaging and operator guide | Pending |
+
+## Completion rules
+
+1. No stage is complete just because files were committed. It needs tests and a passing CI run.
+2. A model can research and propose; deterministic code alone validates and records simulated positions.
+3. A missing provider, stale feed, invalid schema, risk failure or database failure must not open a position.
+4. No strategy is promoted based only on in-sample metrics. Walk-forward and unseen forward-test evidence are required.
+5. Historical simulations must disclose their assumptions and known omissions.
+6. No claim of maximum profit or guaranteed returns is made. Optimization is for measured, risk-adjusted robustness—not for maximizing a backtest headline.
+
+## Current implementation notes
+
+- The current Futures liquidation estimate is a constant-maintenance-rate approximation, not Binance's tiered liquidation engine.
+- The current OHLCV backtester cannot reconstruct intrabar tick order, order-book queue priority, market impact, partial fills, or full liquidation behavior.
+- The existing agent trace and paper ledger are not yet a production-grade event-sourced execution ledger.
