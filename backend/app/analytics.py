@@ -228,6 +228,8 @@ class MarketAnalytics:
                       + float((state.get("depth") or {}).get("ask_quote_depth", 0)), 1e-12), 4
             ) if state.get("depth") else None,
             "last_depth_at": state.get("last_depth_at"),
+            "depth_bids": (state.get("depth") or {}).get("bids", []),
+            "depth_asks": (state.get("depth") or {}).get("asks", []),
             "depth_age_seconds": round(time.time() - float(state.get("last_depth_epoch", 0)), 2)
                 if state.get("last_depth_epoch") else None,
         }
