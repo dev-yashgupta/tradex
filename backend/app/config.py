@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     max_live_stream_symbols: int = 20
     market_watchlist_refresh_seconds: int = 300
     market_stale_after_seconds: int = 90
-    websocket_rotate_after_seconds: int = 82800
+    websocket_rotate_after_seconds: int = 82_800
     quote_asset: str = "USDT"
     min_quote_volume_24h: float = 5_000_000
     max_scan_symbols: int = 40
