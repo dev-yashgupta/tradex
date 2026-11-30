@@ -60,3 +60,19 @@ def test_depth_fill_rejects_stale_book_after_latency_and_impact_cap():
         max_impact_bps=50, extra_slippage_bps=0)
     assert impact["status"] == "partial"
     assert impact["filled_quantity"] == pytest.approx(1)
+
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"paper_execution_latency_ms": -1},
+    {"paper_execution_latency_ms": 5001},
+    {"paper_max_depth_age_seconds": 0},
+    {"paper_max_depth_age_seconds": 11},
+    {"paper_max_depth_impact_bps": -1},
+    {"paper_max_depth_impact_bps": 101},
+])
+def test_depth_execution_assumptions_are_bounded(kwargs):
+    from pydantic import ValidationError
+    from app.config import Settings
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, **kwargs)
