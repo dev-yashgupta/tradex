@@ -79,7 +79,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
         if o.closed_at and o.closed_at.date() == today)
     daily_futures = sum(float(p.realized_pnl or 0) for p in closed_futures
         if p.closed_at and p.closed_at.date() == today)
-    daily_loss_pct = max(0.0, -(daily_spot + daily_futures)) / max(equity, 1) * 100
+    daily_loss_pct = max(0.0, -(daily_spot + daily_futures + futures_unrealized)) / max(equity, 1) * 100
 
     raw = result.get("tool_proposal")
     if raw:
