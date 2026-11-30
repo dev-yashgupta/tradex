@@ -161,3 +161,17 @@ Press Ctrl+C in each server terminal, or close the two ORBIT terminal windows. T
 - Public Binance market data does not need exchange credentials.
 - Pause/Kill controls prevent new autonomous proposals; they do not erase paper positions or replace exchange-side controls.
 - A signal, backtest, walk-forward report, or model opinion is not a promise of profit.
+
+## 9. Signal-triggered autonomous research
+
+With `AUTONOMOUS_PAPER_ENABLED=true`, `TRADING_MODE=paper`, and `LIVE_TRADING_ENABLED=false`, ORBIT now waits for a **new, fresh, actionable streaming signal** before starting an AI research cycle.
+
+- On backend startup, the worker backfills recent closed 1-minute candles so the signal engine does not have to wait for 21 new live candles.
+- The worker checks analytics every 2 seconds for a fresh signal fingerprint (market, symbol, direction, and latest closed-candle timestamp).
+- The same signal fingerprint is not processed repeatedly.
+- The default cooldown is 180 seconds between AI cycles. Configure `AUTONOMOUS_INTERVAL_SECONDS` in `backend\.env`; the worker enforces a minimum of 60 seconds.
+- A model proposal still has to pass the independent fresh-signal check, executable bid/ask and exchange-rule checks, portfolio limits, and the database-backed Pause/Kill control before a paper position can be opened.
+- If there is no fresh qualifying signal, the worker displays `WAITING FOR SIGNAL` and does not call the AI providers.
+- Manual **Run agent cycle now** remains available for an operator-requested research cycle.
+
+A signal triggers research, not an automatic guaranteed trade. A valid no-trade decision is normal. The system remains paper-only; no live exchange orders are sent.
