@@ -236,6 +236,26 @@ def run_backtest(
         bar_close = float(bar["close"])
         open_time, close_time = int(bar["open_time"]), int(bar["close_time"])
 
+        if position and split_timestamp_ms and position["entry_time"] < split_timestamp_ms and open_time >= split_timestamp_ms:
+            # Do not allow an in-sample position to leak its outcome into the test period.
+            fill = bar_open * (1 - slippage_bps / 10_000 if position["direction"] == 1 else 1 + slippage_bps / 10_000)
+            gross = position["direction"] * (fill - position["entry_price"]) * position["quantity"]
+            closing_fee = fill * position["quantity"] * fee_rate
+            net = gross + position["funding_cashflow"] - position["entry_fee"] - closing_fee
+            equity += net
+            trades.append({
+                "symbol": symbol, "market": market, "strategy": strategy,
+                "side": "long" if position["direction"] == 1 else "short",
+                "entry_time": position["entry_time"], "exit_time": open_time,
+                "entry_price": round(position["entry_price"], 10), "exit_price": round(fill, 10),
+                "quantity": round(position["quantity"], 10), "leverage": leverage,
+                "gross_pnl": round(gross, 8), "fees": round(position["entry_fee"] + closing_fee, 8),
+                "funding_cashflow": round(position["funding_cashflow"], 8),
+                "net_pnl": round(net, 8), "exit_reason": "train_test_boundary",
+            })
+            position = None
+            equity_curve.append(equity)
+
         if position:
             # Funding timestamps are charged/credited only while the position is open.
             if market == "futures":
