@@ -20,6 +20,8 @@ from app.backtesting import fetch_klines, fetch_funding_history, run_backtest
 from app.schemas import BacktestRequest, BacktestCompareRequest, WalkForwardRequest
 from app.walk_forward import run_walk_forward
 from app.exchange_rules import get_symbol_rules
+from app.control import (get_system_control, control_snapshot, pause_system, resume_system, activate_kill_switch, reset_kill_switch)
+from app.schemas import KillSwitchResetRequest
 
 
 async def autonomous_worker(analytics: MarketAnalytics):
@@ -82,6 +84,42 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="TradeX / ORBIT Multi-Agent AI", version="0.6.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=[x.strip() for x in settings.cors_origins.split(",")],
                    allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
+
+
+
+@app.get("/api/system/control")
+async def system_control_status(session: AsyncSession = Depends(get_session)):
+    control = await get_system_control(session)
+    return control_snapshot(control)
+
+
+@app.post("/api/system/pause")
+async def system_pause(session: AsyncSession = Depends(get_session)):
+    return await pause_system(session, "Paused by operator from dashboard/API")
+
+
+@app.post("/api/system/resume")
+async def system_resume(session: AsyncSession = Depends(get_session)):
+    try:
+        return await resume_system(session)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
+
+@app.post("/api/system/kill-switch")
+async def system_kill_switch(session: AsyncSession = Depends(get_session)):
+    return await activate_kill_switch(session, "Latched kill switch activated by operator")
+
+
+@app.post("/api/system/reset-kill-switch")
+async def system_reset_kill_switch(
+    request: KillSwitchResetRequest,
+    session: AsyncSession = Depends(get_session),
+):
+    try:
+        return await reset_kill_switch(session, request.confirmation)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
 
 
 @app.get("/api/health")
