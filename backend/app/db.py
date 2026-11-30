@@ -105,3 +105,15 @@ class BacktestRun(Base):
     request_json = Column(Text, nullable=False)
     result_json = Column(Text, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class WalkForwardRun(Base):
+    __tablename__ = "walk_forward_runs"
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String(30), nullable=False)
+    market = Column(String(20), nullable=False)
+    interval = Column(String(10), nullable=False)
+    status = Column(String(20), default="completed", nullable=False)
+    request_json = Column(Text, nullable=False)
+    result_json = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
