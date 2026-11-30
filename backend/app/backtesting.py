@@ -302,7 +302,7 @@ def run_backtest(
                 initial_margin = notional if market == "spot" else notional / leverage
                 entry_fee = notional * fee_rate
                 if quantity > 0 and initial_margin + entry_fee <= equity:
-                                position = {"direction": direction, "entry_time": open_time, "entry_price": entry,
+                    position = {"direction": direction, "entry_time": open_time, "entry_price": entry,
                         "quantity": quantity, "stop": stop, "target": target, "entry_fee": entry_fee,
                         "funding_cashflow": 0.0}
 
