@@ -16,9 +16,9 @@ def build_stream_names(market: str, symbols: list[str]) -> list[str]:
     for raw in symbols:
         symbol = raw.lower()
         if market == "spot":
-            result.extend([f"{symbol}@bookTicker", f"{symbol}@aggTrade", f"{symbol}@kline_1m"])
+            result.extend([f"{symbol}@bookTicker", f"{symbol}@depth20@100ms", f"{symbol}@aggTrade", f"{symbol}@kline_1m"])
         elif market == "futures_public":
-            result.append(f"{symbol}@bookTicker")
+            result.extend([f"{symbol}@bookTicker", f"{symbol}@depth20@100ms"])
         elif market == "futures_market":
             result.extend([f"{symbol}@aggTrade", f"{symbol}@markPrice@1s", f"{symbol}@kline_1m"])
         else:
@@ -46,7 +46,30 @@ def normalize_market_message(market: str, message: dict[str, Any]) -> dict[str, 
     if not symbol:
         return None
 
-    if "@bookTicker" in stream or ("b" in data and "a" in data and "B" in data and "A" in data and "e" not in data):
+    if "@depth" in stream or event_type == "depthUpdate" or ("bids" in data and "asks" in data):
+        raw_bids = data.get("bids", data.get("b", []))
+        raw_asks = data.get("asks", data.get("a", []))
+        try:
+            bids = [[float(level[0]), float(level[1])] for level in raw_bids[:20]
+                    if len(level) >= 2 and float(level[0]) > 0 and float(level[1]) >= 0]
+            asks = [[float(level[0]), float(level[1])] for level in raw_asks[:20]
+                    if len(level) >= 2 and float(level[0]) > 0 and float(level[1]) >= 0]
+        except (TypeError, ValueError, IndexError):
+            return None
+        if not bids or not asks:
+            return None
+        best_bid, best_ask = bids[0][0], asks[0][0]
+        if best_ask < best_bid:
+            return None
+        payload = {
+            "bids": bids, "asks": asks, "best_bid": best_bid, "best_ask": best_ask,
+            "bid_quote_depth": sum(price * quantity for price, quantity in bids),
+            "ask_quote_depth": sum(price * quantity for price, quantity in asks),
+            "update_id": data.get("u", data.get("lastUpdateId")),
+            "first_update_id": data.get("U"),
+        }
+        kind = "depth_snapshot"
+    elif "@bookTicker" in stream or ("b" in data and "a" in data and "B" in data and "A" in data and "e" not in data):
         bid, ask = float(data.get("b", 0)), float(data.get("a", 0))
         bid_qty, ask_qty = float(data.get("B", 0)), float(data.get("A", 0))
         mid = (bid + ask) / 2 if bid > 0 and ask > 0 else 0
