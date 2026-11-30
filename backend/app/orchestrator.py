@@ -162,7 +162,7 @@ class OrbitOrchestrator:
                              "estimated_cost_usd": None, "cost_estimate_configured": False},
             }
 
-        budget = AICallBudget(maximum=max(1, settings.ai_max_agent_calls_per_cycle))
+        budget = AICallBudget(maximum=max(0, settings.ai_max_agent_calls_per_cycle))
         # Reserve the chief call first; specialists may use only the remainder.
         if not budget.reserve():
             return {"status": "blocked", "reason": "AI call budget is zero.",
@@ -220,13 +220,12 @@ class OrbitOrchestrator:
 
             usage = getattr(response, "usage_metadata", None)
             prompt_tokens = getattr(usage, "prompt_token_count", None)
-            tool_prompt_tokens = getattr(usage, "tool_use_prompt_token_count", None)
+            # prompt_token_count is the billable input count; tool declarations/calls
+            # are already represented by the provider usage metadata and must not be
+            # added again as a second input bucket.
             thought_tokens = getattr(usage, "thoughts_token_count", None)
             candidate_tokens = getattr(usage, "candidates_token_count", None)
-            input_tokens = (
-                (int(prompt_tokens) if prompt_tokens is not None else 0)
-                + (int(tool_prompt_tokens) if tool_prompt_tokens is not None else 0)
-            ) if prompt_tokens is not None or tool_prompt_tokens is not None else None
+            input_tokens = int(prompt_tokens) if prompt_tokens is not None else None
             output_tokens = (
                 (int(candidate_tokens) if candidate_tokens is not None else 0)
                 + (int(thought_tokens) if thought_tokens is not None else 0)
