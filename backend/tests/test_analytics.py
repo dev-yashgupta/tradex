@@ -23,6 +23,8 @@ def test_stream_analytics_produces_long_watch_from_confirming_features():
     assert signals[0]["symbol"] == "BTCUSDT"
     assert signals[0]["signal"] == "long_watch"
     assert signals[0]["features"]["spread_bps"] < 8
+    assert signals[0]["features"]["best_bid"] == 101.0
+    assert signals[0]["features"]["best_ask"] == 101.01
     assert signals[0]["features"]["rsi_14"] is not None
 
 
@@ -112,4 +114,47 @@ def test_analytics_bounds_mark_cache_when_watchlist_rotates():
         analytics.ingest({"type":"market_event","market":"futures_market","symbol":symbol,"kind":"mark_price",
             "payload":{"mark_price":100.0,"funding_rate":0.0001,"next_funding_time":123456}})
     assert len(analytics.states) <= 2
-    assert len(analytics.latest_events) <= 2
+    assert len(analytics.latest_events) <= analytics.max_symbols * 2
+
+
+def _seed_futures_book_candles_and_mark(analytics):
+    for i in range(21):
+        close = 100 + i * 0.05 + (0.12 if i % 2 else 0)
+        analytics.ingest({"type":"market_event","market":"futures_market","symbol":"BTCUSDT","kind":"kline",
+            "payload":{"is_closed":True,"open":close-0.02,"high":close+0.03,"low":close-0.04,
+                "close":close,"volume":2.0 if i==20 else 1.0,"open_time":i*60000}})
+    analytics.ingest({"type":"market_event","market":"futures_public","symbol":"BTCUSDT","kind":"book_ticker",
+        "payload":{"bid":101.0,"ask":101.02,"book_imbalance":0.3,"spread_bps":1.98}})
+    analytics.ingest({"type":"market_event","market":"futures_market","symbol":"BTCUSDT","kind":"mark_price",
+        "payload":{"mark_price":101.01,"funding_rate":0.0001,"next_funding_time":123456}})
+
+
+def test_futures_scalping_signal_requires_fresh_mark_price(monkeypatch):
+    import app.analytics as analytics_module
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(analytics_module.time, "time", lambda: clock["now"])
+    analytics = MarketAnalytics()
+    _seed_futures_book_candles_and_mark(analytics)
+    signals = analytics.snapshot(market="futures_market")
+    assert signals
+    assert signals[0]["features"]["mark_fresh"] is True
+    assert signals[0]["features"]["best_bid"] == 101.0
+    assert signals[0]["features"]["best_ask"] == 101.02
+
+    # Refresh book and candle, but deliberately do not refresh mark price.
+    clock["now"] += 25.0
+    analytics.ingest({"type":"market_event","market":"futures_public","symbol":"BTCUSDT","kind":"book_ticker",
+        "payload":{"bid":101.0,"ask":101.02,"book_imbalance":0.3,"spread_bps":1.98}})
+    assert analytics.snapshot(market="futures_market") == []
+
+
+def test_futures_latest_event_cache_keeps_book_and_mark_bounded():
+    analytics = MarketAnalytics(max_symbols=2)
+    for symbol in ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]:
+        analytics.ingest({"type":"market_event","market":"futures_public","symbol":symbol,"kind":"book_ticker",
+            "payload":{"bid":100,"ask":101,"book_imbalance":0.0,"spread_bps":100}})
+        analytics.ingest({"type":"market_event","market":"futures_market","symbol":symbol,"kind":"mark_price",
+            "payload":{"mark_price":100.5,"funding_rate":0.0001,"next_funding_time":123456}})
+    assert len(analytics.states) <= 2
+    assert len(analytics.latest_events) <= 4
+    assert {item["kind"] for item in analytics.market_event_snapshot()} == {"book_ticker", "mark_price"}
