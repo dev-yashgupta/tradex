@@ -38,7 +38,9 @@ def test_ai_usage_and_trace_endpoints_aggregate_persisted_agent_calls():
                 assert usage["totals"]["successes"] == 1
                 assert usage["totals"]["timeouts"] == 1
                 assert usage["totals"]["total_tokens"] == 1400
-                assert usage["totals"]["estimated_cost_usd"] == 0.002
+                assert usage["totals"]["estimated_cost_usd"] is None
+                assert usage["totals"]["partial_cost_estimate_usd"] == 0.002
+                assert usage["cost_estimate_partial"] is True
                 assert usage["providers"]["google"]["input_tokens"] == 1000
                 assert usage["providers"]["deepseek"]["timeouts"] == 1
         finally:
