@@ -104,3 +104,12 @@ def test_fresh_order_book_cannot_refresh_stale_closed_candle(monkeypatch):
     analytics.ingest({"type":"market_event","market":"spot","symbol":"BTCUSDT","kind":"book_ticker",
         "payload":{"bid":101.0,"ask":101.01,"book_imbalance":0.3,"spread_bps":0.99}})
     assert analytics.snapshot(market="spot") == []
+
+
+def test_analytics_bounds_mark_cache_when_watchlist_rotates():
+    analytics = MarketAnalytics(max_symbols=2)
+    for symbol in ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]:
+        analytics.ingest({"type":"market_event","market":"futures_market","symbol":symbol,"kind":"mark_price",
+            "payload":{"mark_price":100.0,"funding_rate":0.0001,"next_funding_time":123456}})
+    assert len(analytics.states) <= 2
+    assert len(analytics.latest_events) <= 2
