@@ -5,6 +5,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Any
+import httpx
 from app.config import settings
 
 
@@ -190,6 +191,60 @@ class MarketAnalytics:
                 "age_seconds": round(age, 1)})
         result.sort(key=lambda x: max(x["features"].get("long_score", 0), x["features"].get("short_score", 0)), reverse=True)
         return result
+
+
+    async def warmup(self, spot_symbols: list[str], futures_symbols: list[str]) -> int:
+        """Backfill closed 1m candles once per watched symbol; historical data is never marked live."""
+        now_ms = int(time.time() * 1000)
+        semaphore = asyncio.Semaphore(4)
+        async with httpx.AsyncClient(timeout=12) as client:
+            async def seed(market: str, symbol: str) -> int:
+                key = f"{market}:{symbol}"
+                state = self.states.get(key)
+                if state and len(state["candles"]) >= 21:
+                    return 0
+                base = settings.binance_http_base if market == "spot" else settings.binance_futures_http_base
+                endpoint = "/api/v3/klines" if market == "spot" else "/fapi/v1/klines"
+                async with semaphore:
+                    response = await client.get(f"{base.rstrip('/')}{endpoint}",
+                        params={"symbol": symbol, "interval": "1m", "limit": 100})
+                    response.raise_for_status()
+                    rows = response.json()
+                historical = []
+                for row in rows if isinstance(rows, list) else []:
+                    try:
+                        if int(row[6]) >= now_ms:
+                            continue
+                        historical.append({"open_time": int(row[0]), "open": float(row[1]),
+                            "high": float(row[2]), "low": float(row[3]), "close": float(row[4]),
+                            "volume": float(row[5])})
+                    except (IndexError, TypeError, ValueError):
+                        continue
+                if not historical:
+                    return 0
+                if state is None:
+                    if len(self.states) >= self.max_symbols:
+                        oldest = min(self.states, key=lambda k: self.states[k].get("last_event_epoch", 0))
+                        del self.states[oldest]
+                    state = {"market": market, "symbol": symbol, "candles": deque(maxlen=self.candle_history),
+                        "trades": deque(maxlen=self.trade_history), "book": None, "mark": None,
+                        "last_price": None, "last_event_epoch": 0, "signal": "insufficient_data"}
+                    self.states[key] = state
+                merged = {c["open_time"]: c for c in list(state["candles"])}
+                merged.update({c["open_time"]: c for c in historical})
+                state["candles"] = deque(
+                    sorted(merged.values(), key=lambda c: c["open_time"])[-self.candle_history:],
+                    maxlen=self.candle_history)
+                if state.get("last_price") is None:
+                    state["last_price"] = state["candles"][-1]["close"]
+                self._recalculate(state)
+                # Do not update last_event_epoch: old candles do not prove that a live feed is fresh.
+                return len(historical)
+
+            tasks = [seed("spot", s) for s in dict.fromkeys(spot_symbols)]
+            tasks += [seed("futures_market", s) for s in dict.fromkeys(futures_symbols)]
+            results = await asyncio.gather(*tasks, return_exceptions=True) if tasks else []
+        return sum(value for value in results if isinstance(value, int))
 
     def market_event_snapshot(self) -> list[dict[str, Any]]:
         """Latest event payloads used by the paper position monitor."""
