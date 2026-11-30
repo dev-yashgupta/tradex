@@ -1,4 +1,4 @@
-from app.main import _signal_trigger_key, _is_dashboard_market_event
+from app.main import _signal_trigger_key, _is_dashboard_market_event, _compact_dashboard_signals
 
 
 def _signal(symbol="BTCUSDT", candle="2026-12-01T10:00:00+00:00", fresh=True):
@@ -60,3 +60,21 @@ def test_dashboard_websocket_filters_raw_depth_snapshots_only():
         "symbol": "BTCUSDT", "kind": "book_ticker",
     })
     assert _is_dashboard_market_event({"type": "feed_status", "feed": "futures_public"})
+
+
+
+def test_dashboard_signal_summary_omits_depth_arrays_without_mutating_analytics():
+    source = [{
+        "symbol": "BTCUSDT",
+        "features": {
+            "depth_imbalance": 0.1,
+            "depth_age_seconds": 0.2,
+            "depth_bids": [[100, 1]],
+            "depth_asks": [[101, 1]],
+        },
+    }]
+    compact = _compact_dashboard_signals(source)
+    assert compact[0]["features"]["depth_imbalance"] == 0.1
+    assert "depth_bids" not in compact[0]["features"]
+    assert "depth_asks" not in compact[0]["features"]
+    assert source[0]["features"]["depth_bids"] == [[100, 1]]
