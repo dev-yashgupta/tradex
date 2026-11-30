@@ -1,6 +1,7 @@
 import asyncio
 import json
 import time
+from datetime import datetime, timezone
 from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -25,14 +26,53 @@ from app.portfolio import get_paper_portfolio_snapshot
 from app.schemas import KillSwitchResetRequest
 
 
+
+
+
+def _worker_status_update(name: str, state: str, **details):
+    statuses = getattr(app.state, "worker_status", None)
+    if statuses is None:
+        statuses = {}
+        app.state.worker_status = statuses
+    now = datetime.now(timezone.utc).isoformat()
+    item = statuses.setdefault(name, {
+        "state": "starting", "consecutive_failures": 0,
+        "last_attempt_at": None, "last_success_at": None,
+        "last_failure_at": None, "last_error": None,
+    })
+    item["state"] = state
+    item["updated_at"] = now
+    if state == "running":
+        item["last_attempt_at"] = now
+    elif state == "ok":
+        item["last_success_at"] = now
+        item["last_attempt_at"] = now
+        item["consecutive_failures"] = 0
+        item["last_error"] = None
+    elif state == "error":
+        item["last_failure_at"] = now
+        item["last_attempt_at"] = now
+        item["consecutive_failures"] = int(item.get("consecutive_failures", 0)) + 1
+        item["last_error"] = details.pop("error_type", "UnknownError")
+    item.update(details)
+    return dict(item)
+
+
 async def autonomous_worker(analytics: MarketAnalytics):
     while True:
+        _worker_status_update("autonomous_worker", "running")
         try:
             async with SessionLocal() as session:
-                await run_autonomous_cycle(session, analytics)
+                result = await run_autonomous_cycle(session, analytics)
+            _worker_status_update(
+                "autonomous_worker", "ok",
+                last_cycle_status=str(result.get("status", "unknown")),
+                last_cycle_id=result.get("cycle_id"),
+            )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            _worker_status_update("autonomous_worker", "error", error_type=type(exc).__name__)
             try:
                 async with SessionLocal() as session:
                     session.add(AgentRun(agent="autonomous_worker",status="error",summary=f"Cycle failed: {type(exc).__name__}"))
@@ -44,24 +84,31 @@ async def autonomous_worker(analytics: MarketAnalytics):
 
 async def paper_position_monitor(analytics: MarketAnalytics):
     while True:
+        _worker_status_update("paper_position_monitor", "running")
         try:
             async with SessionLocal() as session:
                 spot_quotes = {
                     item["symbol"]: item.get("features", {})
                     for item in analytics.snapshot(market="spot", include_inactive=True)
                 }
-                await monitor_open_paper_orders(session, spot_quotes)
-                await monitor_futures_paper_positions(session, analytics.market_event_snapshot())
+                spot_closed = await monitor_open_paper_orders(session, spot_quotes)
+                futures_closed = await monitor_futures_paper_positions(session, analytics.market_event_snapshot())
+            _worker_status_update(
+                "paper_position_monitor", "ok",
+                spot_positions_closed=len(spot_closed),
+                futures_positions_closed=len(futures_closed),
+            )
         except asyncio.CancelledError:
             raise
-        except Exception:
-            pass
+        except Exception as exc:
+            _worker_status_update("paper_position_monitor", "error", error_type=type(exc).__name__)
         await asyncio.sleep(max(2,settings.paper_monitor_interval_seconds))
 
 
 async def open_position_watchlist_worker(supervisor: MarketDataSupervisor):
     """Refresh priority subscriptions from the durable open-position ledger after restart."""
     while True:
+        _worker_status_update("open_position_watchlist", "running")
         try:
             async with SessionLocal() as session:
                 spot_symbols = (await session.execute(
@@ -71,11 +118,16 @@ async def open_position_watchlist_worker(supervisor: MarketDataSupervisor):
                     select(FuturesPaperPosition.symbol).where(FuturesPaperPosition.status == "open").distinct()
                 )).scalars().all()
                 await supervisor.set_priority_symbols(list(spot_symbols), list(futures_symbols))
+            _worker_status_update(
+                "open_position_watchlist", "ok",
+                pinned_spot_symbols=len(spot_symbols),
+                pinned_futures_symbols=len(futures_symbols),
+            )
         except asyncio.CancelledError:
             raise
-        except Exception:
+        except Exception as exc:
             # Keep the worker alive; the normal volume-ranked watchlist still operates.
-            pass
+            _worker_status_update("open_position_watchlist", "error", error_type=type(exc).__name__)
         await asyncio.sleep(15)
 
 
@@ -87,6 +139,7 @@ async def lifespan(app: FastAPI):
     analytics = MarketAnalytics()
     app.state.market_hub = supervisor.hub if supervisor else None
     app.state.analytics = analytics
+    app.state.worker_status = {}
     if supervisor:
         tasks.append(asyncio.create_task(supervisor.run(), name="orbit-market-data-supervisor"))
         tasks.append(asyncio.create_task(analytics.run(supervisor.hub), name="orbit-market-analytics"))
@@ -243,9 +296,31 @@ async def ai_usage_summary(limit: int = 100, session: AsyncSession = Depends(get
 @app.get("/api/health")
 async def health():
     tasks = getattr(app.state, "background_tasks", [])
-    return {"status":"ok","mode":"paper","autonomy":"full","autonomous_paper_enabled":settings.autonomous_paper_enabled,
-            "market_streaming_enabled":settings.market_streaming_enabled,"live_trading_enabled":False,
-            "workers_running":sum(not t.done() for t in tasks)}
+    workers = {
+        name: dict(value)
+        for name, value in getattr(app.state, "worker_status", {}).items()
+    }
+    now = datetime.now(timezone.utc)
+    for value in workers.values():
+        last_success = value.get("last_success_at")
+        if last_success:
+            try:
+                stamp = datetime.fromisoformat(last_success)
+                value["last_success_age_seconds"] = round((now - stamp).total_seconds(), 1)
+            except (TypeError, ValueError):
+                value["last_success_age_seconds"] = None
+        else:
+            value["last_success_age_seconds"] = None
+    degraded = any(int(value.get("consecutive_failures", 0)) > 0 for value in workers.values())
+    return {
+        "status": "degraded" if degraded else "ok",
+        "mode": "paper", "autonomy": "full",
+        "autonomous_paper_enabled": settings.autonomous_paper_enabled,
+        "market_streaming_enabled": settings.market_streaming_enabled,
+        "live_trading_enabled": False,
+        "workers_running": sum(not task.done() for task in tasks),
+        "worker_status": workers,
+    }
 
 
 @app.get("/api/config")
