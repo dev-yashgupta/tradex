@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import FuturesPaperPosition
+from app.backtesting import fetch_funding_history
 from app.futures_paper import (
     FuturesRisk, estimate_isolated_liquidation_price, unrealized_pnl,
     funding_payment, liquidation_triggered, validate_futures_paper_proposal,
@@ -95,22 +96,43 @@ async def monitor_futures_paper_positions(
         if mark <= 0:
             continue
         position.mark_price = mark
-        position.funding_rate = float(mark_event.get("funding_rate") or 0)
-        next_funding = mark_event.get("next_funding_time")
-        if next_funding is not None:
-            position.next_funding_time = int(next_funding)
+        reported_rate = float(mark_event.get("funding_rate") or 0)
+        reported_next = int(mark_event.get("next_funding_time") or 0)
+        scheduled_next = position.next_funding_time
 
-        # Apply each observed funding timestamp at most once.
-        if (position.next_funding_time and now_ms >= position.next_funding_time
-                and (position.last_funding_time or 0) < position.next_funding_time):
-            cashflow = funding_payment(position.side, mark, position.quantity, position.funding_rate)
-            position.funding_paid += cashflow  # signed: positive is a credit, negative is a debit
-            position.last_funding_time = position.next_funding_time
-            effective_margin = max(0.0, position.initial_margin + position.funding_paid)
-            position.estimated_liquidation_price = estimate_isolated_liquidation_price(
-                position.side, position.entry_price, position.quantity, max(effective_margin, 1e-9),
-                position.maintenance_margin_rate,
-            )
+        # Reconcile due settlements using Binance's public historical funding records.
+        # This survives a missed WebSocket timestamp and applies every record at most once.
+        if scheduled_next and now_ms >= scheduled_next and (position.last_funding_time or 0) < scheduled_next:
+            start_ms = (position.last_funding_time + 1) if position.last_funding_time else scheduled_next
+            try:
+                funding_records = await fetch_funding_history(
+                    position.symbol, start_ms, now_ms, max_records=100,
+                )
+            except Exception:
+                funding_records = []
+            for record in funding_records:
+                funding_time = int(record["time"])
+                if funding_time < scheduled_next or funding_time > now_ms:
+                    continue
+                if position.last_funding_time and funding_time <= position.last_funding_time:
+                    continue
+                funding_mark = float(record.get("mark_price") or mark)
+                rate = float(record["rate"])
+                cashflow = funding_payment(position.side, funding_mark, position.quantity, rate)
+                position.funding_paid += cashflow
+                position.last_funding_time = funding_time
+                effective_margin = max(0.0, position.initial_margin + position.funding_paid)
+                position.estimated_liquidation_price = estimate_isolated_liquidation_price(
+                    position.side, position.entry_price, position.quantity, max(effective_margin, 1e-9),
+                    position.maintenance_margin_rate,
+                )
+
+        # Do not replace an overdue settlement timestamp until the historical ledger
+        # has been reconciled; otherwise a newer nextFundingTime could hide a missed payment.
+        if reported_next and (not scheduled_next or reported_next > scheduled_next):
+            if not scheduled_next or (position.last_funding_time or 0) >= scheduled_next:
+                position.next_funding_time = reported_next
+        position.funding_rate = reported_rate
 
         upnl = unrealized_pnl(position.side, position.entry_price, mark, position.quantity)
         position.unrealized_pnl = upnl
