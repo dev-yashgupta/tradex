@@ -227,6 +227,11 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                     + " (filled " + format(depth_fill.get("filled_quantity", 0), ".8g")
                     + " of " + format(proposal.quantity, ".8g") + ")."
                 )
+            depth_bbo_deviation = (
+                abs(float(depth_fill["top_of_book_price"]) - execution_quote) / execution_quote * 100
+            )
+            if depth_bbo_deviation > settings.max_proposal_price_deviation_pct:
+                raise ValueError("Depth snapshot and executable BBO disagree; refusing a crossed/stale-book simulation.")
             simulated_fill = float(depth_fill["fill_price"])
             symbol_rules = await get_symbol_rules(proposal.market, proposal.symbol)
             normalized = normalize_paper_order(
@@ -249,6 +254,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                 "take_profit": str(normalized.take_profit),
                 "notional": str(normalized.notional),
                 "execution_model": "depth_walk_full_fill",
+                "depth_bbo_deviation_pct": round(depth_bbo_deviation, 6),
                 "depth_fill": depth_fill,
                 "quantity_filter": symbol_rules.quantity_filter,
                 "tick_size": str(symbol_rules.tick_size),
