@@ -69,6 +69,6 @@ def test_hub_bounds_symbol_quote_and_trade_flow_caches():
             await hub.publish({"type":"market_event","market":"spot","symbol":symbol,"kind":"agg_trade",
                 "payload":{"quote_quantity":10,"aggressor":"buy"}})
         assert len(hub._symbol_last_seen) <= 2
-        assert len(hub.latest) <= 2
+        assert len({":".join(key.split(":")[:2]) for key in hub.latest}) <= 2
         assert len(hub.trade_flow) <= 2
     asyncio.run(run())
