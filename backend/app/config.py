@@ -35,6 +35,9 @@ class Settings(BaseSettings):
     paper_starting_balance: float = 10_000
     paper_fee_rate: float = 0.001
     paper_slippage_bps: float = 5
+    paper_execution_latency_ms: float = 100
+    paper_max_depth_age_seconds: float = 2
+    paper_max_depth_impact_bps: float = 8
     paper_futures_fee_rate: float = 0.0005
     paper_futures_max_leverage: int = 5
     paper_futures_maintenance_margin_rate: float = 0.005
