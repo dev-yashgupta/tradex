@@ -22,7 +22,7 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 | 5 | Walk-forward validation and bounded parameter research with untouched test windows | Implemented; CI verified; historical run validation pending |
 | 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | In progress; filters and BBO fills implemented, depth/latency pending |
 | 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; persistent equity snapshots, drawdown history, race-safe permits, restart recovery and worker health observability implemented; actual forward-test evidence pending |
-| 8 | Integration/end-to-end tests, security review, local packaging and operator guide | Pending |
+| 8 | Integration/end-to-end tests, security review, local packaging and operator guide | In progress; Windows setup/launcher scripts and operator documentation CI checked; local Windows smoke test and security review pending |
 
 ## Completion rules
 
@@ -47,6 +47,7 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 - Background-worker health now distinguishes a running worker from one repeatedly failing. Health exposes last success age, last error type and consecutive failures for autonomous cycles, position monitoring, and open-position watchlist recovery; the dashboard displays those states.
 - The position monitor persists paper equity snapshots at a configurable, database-throttled interval (default 60 seconds). The history API returns chronological points, marking completeness, and max drawdown from fully marked samples; the dashboard plots the complete equity curve.
 - CI run `46408903223` passed backend tests and frontend production build for snapshot persistence/throttling, history order/drawdown, and the forward-test dashboard.
+- Windows 11 scripts `scripts/setup_windows.bat` and `scripts/start_windows.bat` now install dependencies, preserve an existing backend `.env`, and launch FastAPI/Vite on loopback. Their repository state passed CI run `46409190906`; an actual Windows workstation launch is not yet verified.
 - Latest CI run `46390270328` passed backend tests and frontend production build, including control-state transitions, pause/kill short-circuit behavior and registered API route tests.
 
 ## Current implementation notes
