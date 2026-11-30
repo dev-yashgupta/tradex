@@ -5,7 +5,7 @@ def test_stream_analytics_produces_long_watch_from_confirming_features():
     analytics = MarketAnalytics()
     # Mildly rising closes with small alternating pullbacks keep RSI away from the overbought cutoff.
     for i in range(21):
-        close = 100 + i * 0.05 + (0.02 if i % 2 else 0)
+        close = 100 + i * 0.05 + (0.12 if i % 2 else 0)
         payload = {"is_closed": True, "open": close-0.02, "high": close+0.03,
                    "low": close-0.04, "close": close, "volume": 2.0 if i == 20 else 1.0,
                    "open_time": i * 60000}
