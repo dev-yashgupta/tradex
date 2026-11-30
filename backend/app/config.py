@@ -45,6 +45,7 @@ class Settings(BaseSettings):
     max_open_positions: int = 3
     min_risk_reward: float = 1.5
     min_agent_confidence: float = 0.65
+    exchange_rules_cache_seconds: int = 3600
     min_scalp_signal_score: int = 70
     max_scalp_spread_bps: float = 8
     max_scalp_signal_age_seconds: int = 20
