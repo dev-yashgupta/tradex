@@ -230,13 +230,25 @@ def run_backtest(
 
     for i in range(22, len(candles)):
         bar = candles[i]
-        previous = candles[:i]
+        # Every supported signal uses at most 22 closed candles; keep this O(1) per bar.
+        previous = candles[max(0, i - 22):i]
         bar_open = float(bar["open"])
         bar_high, bar_low = float(bar["high"]), float(bar["low"])
         bar_close = float(bar["close"])
         open_time, close_time = int(bar["open_time"]), int(bar["close_time"])
 
         if position and split_timestamp_ms and position["entry_time"] < split_timestamp_ms and open_time >= split_timestamp_ms:
+            # A train/test boundary exit occurs at the next candle open. Reconcile all
+            # historical Futures funding settlements through that open before flattening.
+            if market == "futures":
+                while funding_index < len(funding) and int(funding[funding_index]["time"]) <= open_time:
+                    event = funding[funding_index]
+                    funding_time = int(event["time"])
+                    if funding_time > position["entry_time"]:
+                        funding_mark = float(event.get("mark_price") or position["entry_price"])
+                        cashflow = -position["direction"] * funding_mark * position["quantity"] * float(event["rate"])
+                        position["funding_cashflow"] += cashflow
+                    funding_index += 1
             # Do not allow an in-sample position to leak its outcome into the test period.
             fill = bar_open * (1 - slippage_bps / 10_000 if position["direction"] == 1 else 1 + slippage_bps / 10_000)
             gross = position["direction"] * (fill - position["entry_price"]) * position["quantity"]
