@@ -36,12 +36,14 @@ def test_spot_paper_reserves_entry_fee_and_adds_exit_fee(monkeypatch):
                 assert order.status == "open"
                 assert order.fees_paid == pytest.approx(0.1)
 
-                closed = await monitor_open_paper_orders(session)
+                closed = await monitor_open_paper_orders(session, {"BTCUSDT":{"best_bid":101.9,"book_age_seconds":0}})
                 assert len(closed) == 1
+                assert closed[0]["exit_reference"] == "best_bid"
                 await session.refresh(order)
                 assert order.status == "closed"
-                assert order.fees_paid == pytest.approx(0.202)
-                assert order.realized_pnl == pytest.approx(1.798)
+                assert order.exit_price == pytest.approx(101.9)
+                assert order.fees_paid == pytest.approx(0.2019)
+                assert order.realized_pnl == pytest.approx(1.6981)
         finally:
             await engine.dispose()
 
