@@ -5,6 +5,7 @@ import time
 from collections import defaultdict, deque
 from datetime import datetime, timezone
 from typing import Any
+from app.config import settings
 
 
 def _sma(values: list[float], period: int) -> float | None:
@@ -54,6 +55,7 @@ class MarketAnalytics:
         self.states: dict[str, dict[str, Any]] = {}
         self.last_updated: str | None = None
         self.event_count = 0
+        self.latest_events: dict[str, dict[str, Any]] = {}
 
     def ingest(self, event: dict[str, Any]) -> None:
         if event.get("type") != "market_event":
@@ -70,6 +72,7 @@ class MarketAnalytics:
                 "trades": deque(maxlen=self.trade_history), "book": None, "mark": None,
                 "last_price": None, "last_event_epoch": 0, "signal": "insufficient_data"}
         state = self.states[key]
+        self.latest_events[f"{market}:{symbol}:{kind}"] = event
         now = time.time()
         state["last_event_epoch"] = now
         state["last_event_at"] = datetime.now(timezone.utc).isoformat()
@@ -136,7 +139,7 @@ class MarketAnalytics:
         short_score += 15 if buy_ratio <= 0.45 else 0
         long_score += 10 if vwap is not None and price >= vwap else 0
         short_score += 10 if vwap is not None and price <= vwap else 0
-        spread_ok = spread is not None and spread <= 8
+        spread_ok = spread is not None and spread <= settings.max_scalp_spread_bps
         if not spread_ok:
             long_score = short_score = 0
         if rsi is not None:
@@ -146,7 +149,7 @@ class MarketAnalytics:
                 short_score = 0
         signal = "no_trade"
         side_score = max(long_score, short_score)
-        if side_score >= 70:
+        if side_score >= settings.min_scalp_signal_score:
             signal = "long_watch" if long_score > short_score else "short_watch"
         market = state["market"]
         funding = float(mark.get("funding_rate", 0) or 0)
@@ -184,6 +187,10 @@ class MarketAnalytics:
                 "age_seconds": round(age, 1)})
         result.sort(key=lambda x: max(x["features"].get("long_score", 0), x["features"].get("short_score", 0)), reverse=True)
         return result
+
+    def market_event_snapshot(self) -> list[dict[str, Any]]:
+        """Latest event payloads used by the paper position monitor."""
+        return list(self.latest_events.values())[-500:]
 
     async def run(self, hub) -> None:
         queue = hub.subscribe()
