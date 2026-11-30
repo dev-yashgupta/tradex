@@ -35,11 +35,18 @@ class Settings(BaseSettings):
     paper_starting_balance: float = 10_000
     paper_fee_rate: float = 0.001
     paper_slippage_bps: float = 5
+    paper_futures_fee_rate: float = 0.0005
+    paper_futures_max_leverage: int = 5
+    paper_futures_maintenance_margin_rate: float = 0.005
+    paper_futures_liquidation_fee_rate: float = 0.001
     max_position_risk_pct: float = 0.25
     max_portfolio_exposure_pct: float = 20
     max_daily_loss_pct: float = 2
     max_open_positions: int = 3
     min_risk_reward: float = 1.5
     min_agent_confidence: float = 0.65
+    min_scalp_signal_score: int = 70
+    max_scalp_spread_bps: float = 8
+    max_scalp_signal_age_seconds: int = 20
 
 settings = Settings()
