@@ -91,6 +91,7 @@ def test_futures_proposal_rejects_stale_mark_even_with_fresh_book_and_candle():
 
 
 def test_futures_proposal_entry_uses_best_ask_and_retains_mark_reference(monkeypatch):
+    from datetime import datetime, timezone
     import app.agent_tools as agent_tools
 
     stamp = datetime.now(timezone.utc).isoformat()
