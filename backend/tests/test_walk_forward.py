@@ -83,14 +83,16 @@ def test_walk_forward_uses_training_only_for_parameter_selection_and_unseen_test
     training_calls = [call for call in calls if call["trade_start"] is None]
     oos_calls = [call for call in calls if call["trade_start"] is not None]
     assert training_calls and oos_calls
-    for fold in tested:
+    candidates_per_fold = 2 * 2 * 2
+    for index, fold in enumerate(tested):
         test_start_time = rows[fold["test_start"]]["open_time"]
         # A test call may receive prior candles for warm-up, but the trade-start
         # timestamp is the first candle in that fold.
         assert any(call["trade_start"] == test_start_time for call in oos_calls)
         train_end_time = rows[fold["train_end"] - 1]["close_time"]
-        assert all(call["last_close_time"] <= train_end_time for call in training_calls
-                   if call["last_close_time"] <= train_end_time)
+        fold_training_calls = training_calls[index*candidates_per_fold:(index+1)*candidates_per_fold]
+        assert len(fold_training_calls) == candidates_per_fold
+        assert all(call["last_close_time"] == train_end_time for call in fold_training_calls)
 
     assert report["aggregate_out_of_sample_metrics"]["total_trades"] == 3
     assert report["aggregate_out_of_sample_metrics"]["net_profit"] == pytest.approx(30.0)
