@@ -7,3 +7,14 @@ def test_specific_walk_forward_routes_precede_generic_backtest_id_route():
     detail_index = paths.index("/api/backtests/walk-forward/{walk_forward_id}")
     assert recent_index < generic_index
     assert detail_index < generic_index
+
+
+def test_system_control_routes_are_registered():
+    from app.main import app
+
+    paths = {getattr(route, "path", "") for route in app.routes}
+    assert "/api/system/control" in paths
+    assert "/api/system/pause" in paths
+    assert "/api/system/resume" in paths
+    assert "/api/system/kill-switch" in paths
+    assert "/api/system/reset-kill-switch" in paths
