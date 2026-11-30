@@ -2,7 +2,8 @@ from app.config import settings
 from app.schemas import TradeProposal, RiskDecision
 
 def validate_proposal(p: TradeProposal, available_balance: float, open_positions: int,
-                      current_daily_loss_pct: float = 0, current_exposure_pct: float = 0) -> RiskDecision:
+                      current_daily_loss_pct: float = 0, current_exposure_pct: float = 0,
+                      portfolio_equity: float | None = None) -> RiskDecision:
     reasons: list[str] = []
     if settings.trading_mode != "paper" or settings.live_trading_enabled:
         reasons.append("Only paper mode is supported in this build.")
@@ -37,6 +38,8 @@ def validate_proposal(p: TradeProposal, available_balance: float, open_positions
     max_notional = min(max_qty * p.entry_price, available_balance)
     if p.quantity * p.entry_price > max_notional:
         reasons.append("Requested quantity exceeds deterministic position-risk budget.")
-    if current_exposure_pct + (p.quantity * p.entry_price / max(available_balance, 1) * 100) > settings.max_portfolio_exposure_pct:
+    equity = portfolio_equity if portfolio_equity is not None else available_balance
+    projected_exposure = current_exposure_pct + (p.quantity * p.entry_price / max(equity,1) * 100)
+    if projected_exposure > settings.max_portfolio_exposure_pct:
         reasons.append("Proposal would exceed the total portfolio exposure limit.")
     return RiskDecision(approved=not reasons,reasons=reasons,max_notional=round(max_notional,8))
