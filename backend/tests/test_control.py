@@ -167,3 +167,91 @@ def test_entry_permit_is_granted_only_when_controls_allow_new_entries():
         finally:
             await engine.dispose()
     asyncio.run(run())
+
+
+def test_kill_switch_changed_during_ai_review_blocks_the_proposed_entry(monkeypatch, tmp_path):
+    from decimal import Decimal
+    from types import SimpleNamespace
+    from sqlalchemy import select
+
+    import app.autonomous as autonomous_module
+    from app.db import PaperOrder
+    from app.market import BinancePublicMarket, BinancePublicFuturesMarket
+    from app.control import activate_kill_switch
+
+    db_path = tmp_path / "permit-race.db"
+    engine = create_async_engine(f"sqlite+aiosqlite:///{db_path}")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+
+    class FakeAnalytics:
+        async def warmup(self, spot_symbols, futures_symbols):
+            return 0
+        def snapshot(self, market=None, include_inactive=False):
+            if market != "spot":
+                return []
+            return [{
+                "market":"spot","symbol":"BTCUSDT","signal":"long_watch","signal_fresh":True,
+                "features":{
+                    "signal_fresh":True,"spread_bps":1.0,"best_bid":99.99,"best_ask":100.0,
+                    "long_score":90,"last_book_at":"2026-11-30T10:00:00+00:00",
+                    "last_candle_at":"2026-11-30T10:00:00+00:00",
+                },
+            }]
+
+    class FakeOrchestrator:
+        async def run_cycle(self, *args, **kwargs):
+            # Simulate an operator hitting Kill Switch while the model is reasoning.
+            async with sessions() as control_session:
+                await activate_kill_switch(control_session, "operator pressed kill during AI review")
+            return {
+                "status":"completed","cycle_id":"race-cycle","summary":"Proposal generated",
+                "tool_proposal":{
+                    "symbol":"BTCUSDT","side":"buy","market":"spot","entry_price":100.0,
+                    "stop_loss":99.0,"take_profit":102.0,"quantity":1.0,"leverage":1,
+                    "thesis":"fresh signal proposal used to test in-flight operator kill switch",
+                    "confidence":0.9,"horizon_minutes":5,
+                },
+                "agent_traces":[],"specialists":[],
+            }
+
+    async def empty_spot_scan(self, limit=None):
+        return []
+    async def empty_futures_scan(self, limit=None):
+        return []
+    async def last_price(self, symbol):
+        return 100.0
+
+    rules = SimpleNamespace(
+        market="spot",symbol="BTCUSDT",status="TRADING",contract_type=None,
+        tick_size=Decimal("0.01"),min_price=Decimal("0.01"),max_price=Decimal("0"),
+        step_size=Decimal("0.001"),min_qty=Decimal("0.001"),max_qty=Decimal("1000"),
+        min_notional=Decimal("5"),max_notional=None,quantity_filter="LOT_SIZE",
+    )
+
+    monkeypatch.setattr(BinancePublicMarket,"scan",empty_spot_scan)
+    monkeypatch.setattr(BinancePublicFuturesMarket,"scan",empty_futures_scan)
+    monkeypatch.setattr(BinancePublicMarket,"get_last_price",last_price)
+    monkeypatch.setattr(autonomous_module,"get_symbol_rules",lambda *args,**kwargs: _async_return(rules))
+    monkeypatch.setattr(autonomous_module,"OrbitOrchestrator",FakeOrchestrator)
+
+    async def run():
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        try:
+            async with sessions() as session:
+                result = await autonomous_module.run_autonomous_cycle(session, FakeAnalytics())
+                assert result["execution"]["status"] == "blocked_by_operator_control"
+                assert result["control"]["new_entries_allowed"] is True  # cycle-start snapshot only
+                rows = (await session.execute(select(PaperOrder))).scalars().all()
+                assert rows == []
+            async with sessions() as control_session:
+                state = control_snapshot(await get_system_control(control_session))
+                assert state["kill_switch"] is True
+                assert state["paused"] is True
+        finally:
+            await engine.dispose()
+
+    async def _async_return(value):
+        return value
+
+    asyncio.run(run())
