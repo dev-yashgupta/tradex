@@ -78,6 +78,19 @@ The expanding-window walk-forward engine selects bounded strategy parameters usi
 
 Each report records fold-specific training selections, out-of-sample trades and aggregate results. Candidate search is capped at 32 combinations per fold. Folds with too few training trades are skipped rather than claiming a result. Prior walk-forward summaries are supplied to the AI research team as evidence for critique; results are not automatically promoted to paper execution. See `backend/docs/WALK_FORWARD_RESEARCH.md`.
 
+
+## Operator controls and emergency pause
+
+The dashboard exposes a SQLite-persisted autonomous control state:
+
+- `GET /api/system/control` — current pause/kill state.
+- `POST /api/system/pause` — stop new autonomous research/proposals.
+- `POST /api/system/resume` — resume only when the kill switch is not latched.
+- `POST /api/system/kill-switch` — latch the kill switch and block new proposals.
+- `POST /api/system/reset-kill-switch` — requires the exact JSON confirmation `{"confirmation":"RESET ORBIT"}`; reset leaves the application paused until a separate Resume action.
+
+Pausing or activating the kill switch does **not** stop public market feeds or open-position monitors. Existing paper positions continue to be evaluated for stop/target/funding events. This is a local paper-trading safety control, not a substitute for an exchange-side emergency control. The API is intended to be bound to loopback for local development.
+
 ## Quick start — Windows 11
 
 ### Backend
