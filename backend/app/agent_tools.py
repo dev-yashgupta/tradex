@@ -129,6 +129,10 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
             return {"error": "Order-book quote is stale or timestamp is invalid.", "book_age_seconds": book_age}
         if candle_age < -2 or candle_age > settings.max_scalp_candle_age_seconds:
             return {"error": "Closed candle is stale or timestamp is invalid.", "candle_age_seconds": candle_age}
+        if market == "futures_market":
+            mark_age = age_for("last_mark_at")
+            if not features.get("mark_fresh") or mark_age < -2 or mark_age > settings.max_futures_mark_age_seconds:
+                return {"error": "Futures mark price is stale or timestamp is invalid.", "mark_age_seconds": mark_age}
         spread = features.get("spread_bps")
         if spread is None or float(spread) > settings.max_scalp_spread_bps:
             return {"error": "Order-book spread exceeds the configured limit."}
@@ -149,10 +153,16 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
         signal = _check_fresh_signal(symbol, "spot", "long")
         if not signal or "error" in signal:
             return {"accepted": False, "reason": (signal or {}).get("error", "Signal unavailable")}
+        features = signal.get("features") or {}
+        current_price = float(features.get("best_ask") or 0)
+        if current_price <= 0:
+            return {"accepted": False, "reason": "Fresh best ask is unavailable."}
         try:
             with httpx.Client(timeout=8) as client:
                 quote = client.get(f"{settings.binance_http_base.rstrip('/')}/api/v3/ticker/price", params={"symbol": symbol})
-                quote.raise_for_status(); current_price = float(quote.json()["price"])
+                quote.raise_for_status(); last_price = float(quote.json()["price"])
+            if last_price <= 0 or abs(last_price - current_price) / current_price * 100 > settings.max_proposal_price_deviation_pct:
+                return {"accepted": False, "reason": "Best ask diverges from the latest public ticker."}
         except Exception as exc:
             return {"accepted": False, "reason": f"Fresh market quote unavailable: {type(exc).__name__}"}
         deviation = abs(float(entry_price) - current_price) / current_price * 100
@@ -169,7 +179,8 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
         pending_proposals.append(proposal.model_dump())
         return {"accepted": True, "status": "awaiting_deterministic_risk_validation", "symbol": symbol,
                 "market": "spot", "signal_score": signal.get("features", {}).get("long_score"),
-                "current_price": current_price, "message": "No exchange order was placed."}
+                "current_price": current_price, "best_ask": current_price,
+                "last_price": last_price, "message": "No exchange order was placed."}
 
     def submit_futures_paper_proposal_tool(symbol: str, direction: str, entry_price: float,
             stop_loss: float, take_profit: float, quantity: float, leverage: int,
@@ -195,13 +206,18 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
                 raise ValueError("Invalid mark price")
         except Exception as exc:
             return {"accepted": False, "reason": f"Fresh Futures mark price unavailable: {type(exc).__name__}"}
-        deviation = abs(float(entry_price) - mark) / mark * 100
+        features = signal.get("features") or {}
+        execution_quote = float(features.get("best_ask" if direction == "long" else "best_bid") or 0)
+        if execution_quote <= 0:
+            return {"accepted": False, "reason": "Fresh executable Futures quote is unavailable."}
+        deviation = abs(float(entry_price) - execution_quote) / execution_quote * 100
         if deviation > settings.max_proposal_price_deviation_pct:
-            return {"accepted": False, "reason": "Proposed entry is stale versus current Futures mark price.",
-                    "current_mark_price": mark, "deviation_pct": round(deviation, 4)}
+            return {"accepted": False, "reason": "Proposed entry is stale versus the current executable quote.",
+                    "current_mark_price": mark, "current_execution_quote": execution_quote,
+                    "deviation_pct": round(deviation, 4)}
         try:
             proposal = TradeProposal(symbol=symbol, side="buy" if direction == "long" else "sell",
-                market="futures", entry_price=mark, stop_loss=stop_loss, take_profit=take_profit,
+                market="futures", entry_price=execution_quote, stop_loss=stop_loss, take_profit=take_profit,
                 quantity=quantity, leverage=leverage,
                 funding_rate=float(market.get("lastFundingRate") or 0),
                 next_funding_time=int(market.get("nextFundingTime") or 0) or None,
@@ -212,7 +228,8 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
             return {"accepted": False, "reason": "Only one proposal per agent cycle is allowed."}
         pending_proposals.append(proposal.model_dump())
         return {"accepted": True, "status": "awaiting_deterministic_futures_risk_validation",
-            "symbol": symbol, "market": "futures", "direction": direction, "mark_price": mark,
+            "symbol": symbol, "market": "futures", "direction": direction,
+            "execution_quote": execution_quote, "mark_price": mark,
             "leverage": leverage, "signal_score": signal.get("features", {}).get(f"{direction}_score"),
             "funding_rate": market.get("lastFundingRate"), "message": "Paper proposal only; no exchange order was placed."}
 
