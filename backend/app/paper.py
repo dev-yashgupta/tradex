@@ -1,16 +1,54 @@
+from datetime import datetime, timezone
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from app.config import settings
 from app.db import PaperOrder
+from app.market import BinancePublicMarket
 from app.schemas import TradeProposal, RiskDecision
 
 async def execute_paper(session: AsyncSession, proposal: TradeProposal, decision: RiskDecision) -> PaperOrder:
     if not decision.approved:
         raise ValueError("Risk guardian rejected proposal: " + "; ".join(decision.reasons))
-    order = PaperOrder(
-        symbol=proposal.symbol, side=proposal.side, quantity=proposal.quantity,
-        entry_price=proposal.entry_price, stop_loss=proposal.stop_loss,
-        take_profit=proposal.take_profit, status="open"
-    )
+    if proposal.market != "spot" or proposal.side != "buy":
+        raise ValueError("This simulator currently supports Spot buy/long entries only.")
+    slip = settings.paper_slippage_bps / 10_000
+    simulated_entry = proposal.entry_price * (1 + slip)
+    order = PaperOrder(symbol=proposal.symbol,side=proposal.side,market="spot",quantity=proposal.quantity,
+        entry_price=simulated_entry,stop_loss=proposal.stop_loss,take_profit=proposal.take_profit,status="open")
     session.add(order)
     await session.commit()
     await session.refresh(order)
     return order
+
+async def monitor_open_paper_orders(session: AsyncSession) -> list[dict]:
+    orders = (await session.execute(select(PaperOrder).where(PaperOrder.status=="open"))).scalars().all()
+    if not orders:
+        return []
+    prices = await BinancePublicMarket().last_prices()
+    closed = []
+    slip = settings.paper_slippage_bps / 10_000
+    for order in orders:
+        current = prices.get(order.symbol)
+        if current is None:
+            continue
+        exit_reason = None
+        if order.side == "buy" and current <= order.stop_loss:
+            exit_reason = "stop_loss"
+        elif order.side == "buy" and current >= order.take_profit:
+            exit_reason = "take_profit"
+        if not exit_reason:
+            continue
+        # Conservative simulated market sell: apply adverse slippage on exit.
+        exit_fill = current * (1 - slip)
+        gross = (exit_fill - order.entry_price) * order.quantity
+        fees = (order.entry_price + exit_fill) * order.quantity * settings.paper_fee_rate
+        order.exit_price = exit_fill
+        order.fees_paid = fees
+        order.realized_pnl = gross - fees
+        order.status = "closed"
+        order.closed_at = datetime.now(timezone.utc)
+        closed.append({"id":order.id,"symbol":order.symbol,"reason":exit_reason,
+                       "exit_price":exit_fill,"realized_pnl":order.realized_pnl,"fees_paid":fees})
+    if closed:
+        await session.commit()
+    return closed
