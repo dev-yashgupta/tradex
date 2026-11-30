@@ -74,13 +74,29 @@ class MarketAnalytics:
                 del self.states[oldest]
             self.states[key] = {"market": state_market, "symbol": symbol, "candles": deque(maxlen=self.candle_history),
                 "trades": deque(maxlen=self.trade_history), "book": None, "mark": None,
-                "last_price": None, "last_event_epoch": 0, "signal": "insufficient_data"}
+                "last_price": None, "last_event_epoch": 0,
+                "last_book_epoch": 0, "last_candle_epoch": 0, "last_trade_epoch": 0, "last_mark_epoch": 0,
+                "last_book_at": None, "last_candle_at": None, "last_trade_at": None, "last_mark_at": None,
+                "signal": "insufficient_data"}
         state = self.states[key]
         self.latest_events[f"{market}:{symbol}:{kind}"] = event
         now = time.time()
+        received_at = event.get("received_at") or datetime.now(timezone.utc).isoformat()
         state["last_event_epoch"] = now
-        state["last_event_at"] = datetime.now(timezone.utc).isoformat()
+        state["last_event_at"] = received_at
         payload = event.get("payload", {})
+        if kind == "book_ticker":
+            state["last_book_epoch"] = now
+            state["last_book_at"] = received_at
+        elif kind == "agg_trade":
+            state["last_trade_epoch"] = now
+            state["last_trade_at"] = received_at
+        elif kind == "kline" and payload.get("is_closed"):
+            state["last_candle_epoch"] = now
+            state["last_candle_at"] = received_at
+        elif kind == "mark_price":
+            state["last_mark_epoch"] = now
+            state["last_mark_at"] = received_at
 
         if kind == "book_ticker":
             state["book"] = payload
@@ -143,8 +159,14 @@ class MarketAnalytics:
         short_score += 15 if buy_ratio <= 0.45 else 0
         long_score += 10 if vwap is not None and price >= vwap else 0
         short_score += 10 if vwap is not None and price <= vwap else 0
+        now_epoch = time.time()
+        book_age = now_epoch - float(state.get("last_book_epoch", 0))
+        candle_age = now_epoch - float(state.get("last_candle_epoch", 0))
+        book_fresh = 0 <= book_age <= settings.max_scalp_signal_age_seconds
+        candle_fresh = 0 <= candle_age <= settings.max_scalp_candle_age_seconds
+        stream_fresh = book_fresh and candle_fresh
         spread_ok = spread is not None and spread <= settings.max_scalp_spread_bps
-        if not spread_ok:
+        if not spread_ok or not stream_fresh:
             long_score = short_score = 0
         if rsi is not None:
             if rsi >= 75:
@@ -172,6 +194,13 @@ class MarketAnalytics:
             "mark_price": float(mark.get("mark_price", 0) or 0) if market.startswith("futures") else None,
             "next_funding_time": mark.get("next_funding_time") if market.startswith("futures") else None,
             "closed_1m_candles": len(candles),
+            "book_age_seconds": round(book_age, 2) if book_age >= 0 else None,
+            "candle_age_seconds": round(candle_age, 2) if candle_age >= 0 else None,
+            "book_fresh": book_fresh,
+            "candle_fresh": candle_fresh,
+            "signal_fresh": stream_fresh and spread_ok,
+            "last_book_at": state.get("last_book_at"),
+            "last_candle_at": state.get("last_candle_at"),
         }
 
     def snapshot(self, market: str | None = None, include_inactive: bool = False) -> list[dict[str, Any]]:
@@ -181,14 +210,23 @@ class MarketAnalytics:
             if market and state["market"] != market:
                 continue
             age = now - float(state.get("last_event_epoch", 0))
-            if age > 90:
+            if age > settings.market_stale_after_seconds:
                 continue
+            book_age = now - float(state.get("last_book_epoch", 0))
+            candle_age = now - float(state.get("last_candle_epoch", 0))
+            fresh = (0 <= book_age <= settings.max_scalp_signal_age_seconds
+                     and 0 <= candle_age <= settings.max_scalp_candle_age_seconds)
             signal = state.get("signal", "insufficient_data")
+            if not fresh and not include_inactive:
+                continue
             if not include_inactive and signal not in {"long_watch", "short_watch"}:
                 continue
             result.append({"market": state["market"], "symbol": state["symbol"], "signal": signal,
                 "features": state.get("features", {}), "last_event_at": state.get("last_event_at"),
-                "age_seconds": round(age, 1)})
+                "age_seconds": round(age, 1),
+                "book_age_seconds": round(book_age, 1) if state.get("last_book_epoch") else None,
+                "candle_age_seconds": round(candle_age, 1) if state.get("last_candle_epoch") else None,
+                "signal_fresh": fresh})
         result.sort(key=lambda x: max(x["features"].get("long_score", 0), x["features"].get("short_score", 0)), reverse=True)
         return result
 
@@ -228,7 +266,10 @@ class MarketAnalytics:
                         del self.states[oldest]
                     state = {"market": market, "symbol": symbol, "candles": deque(maxlen=self.candle_history),
                         "trades": deque(maxlen=self.trade_history), "book": None, "mark": None,
-                        "last_price": None, "last_event_epoch": 0, "signal": "insufficient_data"}
+                        "last_price": None, "last_event_epoch": 0,
+                        "last_book_epoch": 0, "last_candle_epoch": 0, "last_trade_epoch": 0, "last_mark_epoch": 0,
+                        "last_book_at": None, "last_candle_at": None, "last_trade_at": None, "last_mark_at": None,
+                        "signal": "insufficient_data"}
                     self.states[key] = state
                 merged = {c["open_time"]: c for c in list(state["candles"])}
                 merged.update({c["open_time"]: c for c in historical})
