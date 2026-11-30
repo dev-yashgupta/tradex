@@ -79,9 +79,9 @@ class MarketAnalytics:
                 "last_book_at": None, "last_candle_at": None, "last_trade_at": None, "last_mark_at": None,
                 "signal": "insufficient_data"}
         state = self.states[key]
-        if kind in {"mark_price", "book_ticker"}:
+        if kind in {"mark_price", "book_ticker", "depth_snapshot"}:
             event_key = f"{market}:{symbol}:{kind}"
-            max_events = self.max_symbols * 2
+            max_events = self.max_symbols * 3
             if event_key not in self.latest_events and len(self.latest_events) >= max_events:
                 self.latest_events.pop(next(iter(self.latest_events)))
             self.latest_events[event_key] = event
@@ -102,8 +102,13 @@ class MarketAnalytics:
         elif kind == "mark_price":
             state["last_mark_epoch"] = now
             state["last_mark_at"] = received_at
+        elif kind == "depth_snapshot":
+            state["last_depth_epoch"] = now
+            state["last_depth_at"] = received_at
 
-        if kind == "book_ticker":
+        if kind == "depth_snapshot":
+            state["depth"] = payload
+        elif kind == "book_ticker":
             state["book"] = payload
             if payload.get("bid") and payload.get("ask"):
                 state["last_price"] = (float(payload["bid"]) + float(payload["ask"])) / 2
@@ -213,6 +218,17 @@ class MarketAnalytics:
             "last_book_at": state.get("last_book_at"),
             "last_candle_at": state.get("last_candle_at"),
             "last_mark_at": state.get("last_mark_at"),
+            "depth_bid_quote": round(float((state.get("depth") or {}).get("bid_quote_depth", 0)), 4),
+            "depth_ask_quote": round(float((state.get("depth") or {}).get("ask_quote_depth", 0)), 4),
+            "depth_imbalance": round(
+                (float((state.get("depth") or {}).get("bid_quote_depth", 0))
+                 - float((state.get("depth") or {}).get("ask_quote_depth", 0)))
+                / max(float((state.get("depth") or {}).get("bid_quote_depth", 0))
+                      + float((state.get("depth") or {}).get("ask_quote_depth", 0)), 1e-12), 4
+            ) if state.get("depth") else None,
+            "last_depth_at": state.get("last_depth_at"),
+            "depth_age_seconds": round(time.time() - float(state.get("last_depth_epoch", 0)), 2)
+                if state.get("last_depth_epoch") else None,
         }
 
     def snapshot(self, market: str | None = None, include_inactive: bool = False) -> list[dict[str, Any]]:
@@ -285,6 +301,7 @@ class MarketAnalytics:
                         "last_price": None, "last_event_epoch": 0,
                         "last_book_epoch": 0, "last_candle_epoch": 0, "last_trade_epoch": 0, "last_mark_epoch": 0,
                         "last_book_at": None, "last_candle_at": None, "last_trade_at": None, "last_mark_at": None,
+                        "last_depth_epoch": 0, "last_depth_at": None, "depth": None,
                         "signal": "insufficient_data"}
                     self.states[key] = state
                 merged = {c["open_time"]: c for c in list(state["candles"])}
