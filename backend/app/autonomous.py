@@ -23,6 +23,15 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     except Exception as exc:
         futures_candidates, futures_error = [], type(exc).__name__
 
+    warmed_candles = 0
+    if analytics:
+        try:
+            warmed_candles = await analytics.warmup(
+                [x.symbol for x in candidates],
+                [x["symbol"] for x in futures_candidates],
+            )
+        except Exception:
+            warmed_candles = 0
     live_signals = analytics.snapshot(include_inactive=False) if analytics else []
     session.add(AgentRun(agent="market_scanner", status="ok",
         summary=f"Ranked {len(candidates)} liquid Binance Spot USDT markets."))
@@ -30,7 +39,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
         summary=f"Found {len(futures_candidates)} liquid USD-M USDT contracts." if futures_candidates
         else f"Futures public data unavailable: {futures_error or 'no qualified contracts'}"))
     session.add(AgentRun(agent="scalping_analytics", status="ok" if live_signals else "no_signal",
-        summary=f"Reviewed {len(live_signals)} fresh live streaming watch signals."))
+        summary=f"Backfilled {warmed_candles} closed 1m candles; reviewed {len(live_signals)} fresh live watch signals."))
 
     prior_runs = (await session.execute(select(AgentRun).order_by(desc(AgentRun.id)).limit(12))).scalars().all()
     prior_spot = (await session.execute(select(PaperOrder).order_by(desc(PaperOrder.id)).limit(8))).scalars().all()
@@ -126,6 +135,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     result["futures_candidate_count"] = len(futures_candidates)
     result["futures_data_error"] = futures_error
     result["live_signal_count"] = len(live_signals)
+    result["warmed_historical_candles"] = warmed_candles
     result["paper_portfolio"] = {
         "equity": round(equity, 2), "available_balance": round(available_balance, 2),
         "open_positions": open_count, "spot_open_notional": round(spot_notional, 2),
