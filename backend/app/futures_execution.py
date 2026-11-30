@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.db import FuturesPaperPosition
+from app.market import BinancePublicFuturesMarket
 from app.backtesting import fetch_funding_history
 from app.execution import adverse_fill_price
 from app.exchange_rules import get_symbol_rules, round_price
@@ -93,17 +94,24 @@ async def monitor_futures_paper_positions(
     updates = []
     for position in positions:
         mark_wrapper = marks.get(position.symbol)
-        if not mark_wrapper:
-            continue
-        mark_event = mark_wrapper.get("payload", {})
+        mark_event = (mark_wrapper or {}).get("payload", {})
         try:
-            received_at = datetime.fromisoformat(str(mark_wrapper.get("received_at")))
+            received_at = datetime.fromisoformat(str((mark_wrapper or {}).get("received_at")))
             age_seconds = (datetime.now(timezone.utc) - received_at).total_seconds()
         except (TypeError, ValueError):
-            continue
-        if age_seconds < -2 or age_seconds > settings.market_stale_after_seconds:
-            continue  # Never act on stale mark prices.
-        mark = float(mark_event.get("mark_price") or 0)
+            age_seconds = float("inf")
+        if not mark_wrapper or age_seconds < -2 or age_seconds > settings.market_stale_after_seconds:
+            # Reconnect/restart fallback: fetch current public mark and funding metadata.
+            try:
+                mark_event = await BinancePublicFuturesMarket().get_mark_data(position.symbol)
+                mark_wrapper = {
+                    "market": "futures_market", "kind": "mark_price", "symbol": position.symbol,
+                    "received_at": datetime.now(timezone.utc).isoformat(), "payload": mark_event,
+                }
+                marks[position.symbol] = mark_wrapper
+            except Exception:
+                continue  # Fail closed; never close a Futures position on stale marks.
+        mark = float(mark_event.get("markPrice", mark_event.get("mark_price", 0)) or 0)
         if mark <= 0:
             continue
         position.mark_price = mark
@@ -120,7 +128,9 @@ async def monitor_futures_paper_positions(
                     position.symbol, start_ms, now_ms, max_records=100,
                 )
             except Exception:
-                funding_records = []
+                # Do not close the position until due funding has been reconciled.
+                continue
+            applied_scheduled = False
             for record in funding_records:
                 funding_time = int(record["time"])
                 if funding_time < scheduled_next or funding_time > now_ms:
@@ -132,6 +142,8 @@ async def monitor_futures_paper_positions(
                 cashflow = funding_payment(position.side, funding_mark, position.quantity, rate)
                 position.funding_paid += cashflow
                 position.last_funding_time = funding_time
+                if funding_time >= scheduled_next:
+                    applied_scheduled = True
                 effective_margin = max(0.0, position.initial_margin + position.funding_paid)
                 position.estimated_liquidation_price = estimate_isolated_liquidation_price(
                     position.side, position.entry_price, position.quantity, max(effective_margin, 1e-9),
@@ -176,6 +188,16 @@ async def monitor_futures_paper_positions(
         book_price = float(book_payload.get("bid" if position.side == "long" else "ask") or 0)
         use_book = book_price > 0 and -2 <= book_age <= settings.max_scalp_signal_age_seconds
         exit_reference = book_price if use_book else mark
+        reference_name = "best_bid_ask" if use_book else "mark_price_fallback"
+        if not use_book:
+            try:
+                rest_book = await BinancePublicFuturesMarket().get_book_ticker(position.symbol)
+                exit_reference = float(rest_book["bid" if position.side == "long" else "ask"])
+                reference_name = "rest_best_bid_ask"
+            except Exception:
+                # Mark remains the last-resort reference so risk-triggered exits are not
+                # permanently blocked by a book ticker endpoint outage.
+                pass
         exit_fill = adverse_fill_price(exit_reference, exit_side, settings.paper_slippage_bps)
         try:
             rules = await get_symbol_rules("futures", position.symbol)
@@ -198,7 +220,7 @@ async def monitor_futures_paper_positions(
         position.exit_reason = exit_reason
         position.closed_at = datetime.now(timezone.utc)
         updates.append({"id": position.id, "symbol": position.symbol, "side": position.side,
-            "reason": exit_reason, "exit_reference": "best_bid_ask" if use_book else "mark_price_fallback",
+            "reason": exit_reason, "exit_reference": reference_name,
             "exit_price": exit_fill, "realized_pnl": realized,
             "funding_cashflow": position.funding_paid, "fees_paid": total_fees})
     if positions:
