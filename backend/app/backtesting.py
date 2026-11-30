@@ -101,7 +101,7 @@ async def fetch_funding_history(symbol: str, start_time_ms: int, end_time_ms: in
                 break
             await asyncio.sleep(0.05)
     return sorted(
-        [{"time": int(x["fundingTime"]), "rate": float(x["fundingRate"])} for x in records],
+        [{"time": int(x["fundingTime"]), "rate": float(x["fundingRate"]), "mark_price": float(x.get("markPrice") or 0)} for x in records],
         key=lambda x: x["time"],
     )
 
@@ -243,7 +243,7 @@ def run_backtest(
                     event = funding[funding_index]
                     if int(event["time"]) > position["entry_time"]:
                         rate = float(event["rate"])
-                        cashflow = -position["direction"] * position["entry_price"] * position["quantity"] * rate
+                        funding_mark = float(event.get("mark_price") or position["entry_price"])\n                        cashflow = -position["direction"] * funding_mark * position["quantity"] * rate
                         position["funding_cashflow"] += cashflow
                     funding_index += 1
 
@@ -330,20 +330,32 @@ def run_backtest(
 
     in_sample = [t for t in trades if not split_timestamp_ms or t["entry_time"] < split_timestamp_ms]
     out_sample = [t for t in trades if split_timestamp_ms and t["entry_time"] >= split_timestamp_ms]
+    in_sample_equity = starting_balance
+    in_sample_curve = [in_sample_equity]
+    for trade in in_sample:
+        in_sample_equity += float(trade["net_pnl"])
+        in_sample_curve.append(in_sample_equity)
+    out_sample_curve = [in_sample_equity]
+    out_sample_equity = in_sample_equity
+    for trade in out_sample:
+        out_sample_equity += float(trade["net_pnl"])
+        out_sample_curve.append(out_sample_equity)
     first_time, last_time = int(candles[0]["open_time"]), int(candles[-1]["close_time"])
     return {
         "symbol": symbol, "market": market, "interval": interval, "strategy": strategy,
         "candle_count": len(candles), "start_time_ms": first_time, "end_time_ms": last_time,
         "starting_balance": starting_balance, "ending_balance": round(equity, 8),
         "metrics": _metrics(trades, starting_balance, equity_curve),
-        "in_sample_metrics": _metrics(in_sample, starting_balance, [starting_balance] + [starting_balance + sum(t["net_pnl"] for t in in_sample[:j+1]) for j in range(len(in_sample))]),
-        "out_of_sample_metrics": _metrics(out_sample, starting_balance, [starting_balance] + [starting_balance + sum(t["net_pnl"] for t in out_sample[:j+1]) for j in range(len(out_sample))]) if split_timestamp_ms else None,
+        "in_sample_metrics": _metrics(in_sample, starting_balance, in_sample_curve),
+        "out_of_sample_metrics": _metrics(out_sample, in_sample_equity, out_sample_curve) if split_timestamp_ms else None,
+        "in_sample_ending_balance": round(in_sample_equity, 8),
+        "out_of_sample_ending_balance": round(out_sample_equity, 8) if split_timestamp_ms else None,
         "split_timestamp_ms": split_timestamp_ms,
         "trades": trades,
         "assumptions": {
             "entry": "next candle open, adverse slippage applied",
             "exit": "stop/target via candle high/low; if both hit within one candle, stop wins",
-            "funding": "historical public funding rates applied at timestamps during open Futures positions",
+            "funding": "historical public funding rate and associated funding mark price applied at timestamps during open Futures positions",
             "liquidation": "not simulated in OHLCV backtest; futures notional exposure/leverage are capped",
             "fees": "configured constant fee rate, not an account-specific quote",
             "market_impact": "not modeled; slippage is a fixed basis-point assumption",
