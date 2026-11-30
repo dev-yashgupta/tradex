@@ -79,9 +79,10 @@ class MarketAnalytics:
                 "last_book_at": None, "last_candle_at": None, "last_trade_at": None, "last_mark_at": None,
                 "signal": "insufficient_data"}
         state = self.states[key]
-        if kind == "mark_price":
-            event_key = f"{market}:{symbol}:mark_price"
-            if event_key not in self.latest_events and len(self.latest_events) >= self.max_symbols:
+        if kind in {"mark_price", "book_ticker"}:
+            event_key = f"{market}:{symbol}:{kind}"
+            max_events = self.max_symbols * 2
+            if event_key not in self.latest_events and len(self.latest_events) >= max_events:
                 self.latest_events.pop(next(iter(self.latest_events)))
             self.latest_events[event_key] = event
         now = time.time()
