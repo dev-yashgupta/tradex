@@ -16,6 +16,7 @@ from app.execution import adverse_fill_price
 from app.exchange_rules import get_symbol_rules, normalize_paper_order
 from app.futures_execution import validate_and_size_futures, open_futures_paper_position
 from app.control import get_system_control, control_snapshot, EntryPermitDenied
+from app.portfolio import get_paper_portfolio_snapshot
 
 
 async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
@@ -147,32 +148,16 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     # Commit trace and AI audit records before reading the portfolio ledger.
     await session.commit()
 
-    closed_spot = (await session.execute(select(PaperOrder).where(PaperOrder.status == "closed"))).scalars().all()
-    open_spot = (await session.execute(select(PaperOrder).where(PaperOrder.status == "open"))).scalars().all()
-    closed_futures = (await session.execute(select(FuturesPaperPosition).where(FuturesPaperPosition.status != "open"))).scalars().all()
-    open_futures = (await session.execute(select(FuturesPaperPosition).where(FuturesPaperPosition.status == "open"))).scalars().all()
+    portfolio = await get_paper_portfolio_snapshot(session, analytics)
+    equity = float(portfolio["equity"])
+    available_balance = float(portfolio["available_balance"])
+    open_count = int(portfolio["open_positions"])
+    spot_notional = float(portfolio["spot_open_exposure"])
+    futures_notional = float(portfolio["futures_open_notional"])
+    futures_margin = float(portfolio["futures_margin_used"])
+    exposure_pct = float(portfolio["exposure_pct"])
+    daily_loss_pct = float(portfolio["daily_loss_pct"])
 
-    spot_realized = sum(float(o.realized_pnl or 0) for o in closed_spot)
-    futures_realized = sum(float(p.realized_pnl or 0) for p in closed_futures)
-    equity = max(0.0, settings.paper_starting_balance + spot_realized + futures_realized)
-    spot_notional = sum(o.entry_price * o.quantity for o in open_spot)
-    spot_open_fees = sum(float(o.fees_paid or 0) for o in open_spot)
-    futures_notional = sum(p.entry_price * p.quantity for p in open_futures)
-    futures_margin = sum(p.initial_margin for p in open_futures)
-    futures_unrealized = sum(float(p.unrealized_pnl or 0) + float(p.funding_paid or 0) for p in open_futures)
-    futures_open_fees = sum(float(p.fees_paid or 0) for p in open_futures)
-    equity = max(0.0, equity + futures_unrealized - futures_open_fees - spot_open_fees)
-    available_balance = max(0.0, equity - spot_notional - futures_margin)
-    exposure_notional = spot_notional + futures_notional
-    exposure_pct = exposure_notional / equity * 100 if equity else 100
-    open_count = len(open_spot) + len(open_futures)
-
-    today = datetime.now(timezone.utc).date()
-    daily_spot = sum(float(o.realized_pnl or 0) for o in closed_spot
-        if o.closed_at and o.closed_at.date() == today)
-    daily_futures = sum(float(p.realized_pnl or 0) for p in closed_futures
-        if p.closed_at and p.closed_at.date() == today)
-    daily_loss_pct = max(0.0, -(daily_spot + daily_futures + futures_unrealized - spot_open_fees - futures_open_fees)) / max(equity, 1) * 100
 
     raw = result.get("tool_proposal")
     if raw:
@@ -307,12 +292,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     result["futures_data_error"] = futures_error
     result["live_signal_count"] = len(live_signals)
     result["warmed_historical_candles"] = warmed_candles
-    result["paper_portfolio"] = {
-        "equity": round(equity, 2), "available_balance": round(available_balance, 2),
-        "open_positions": open_count, "spot_open_notional": round(spot_notional, 2),
-        "futures_open_notional": round(futures_notional, 2), "futures_margin_used": round(futures_margin, 2),
-        "exposure_pct": round(exposure_pct, 3), "daily_loss_pct": round(daily_loss_pct, 4),
-    }
+    result["paper_portfolio"] = portfolio
     result["mode"] = "autonomous_paper"
     result["control"] = control_state
     return result
