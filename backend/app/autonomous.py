@@ -129,16 +129,29 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
             signal_features = matching.get("features") or {}
             if not signal_features.get("signal_fresh") or float(signal_features.get("spread_bps") or 999999) > settings.max_scalp_spread_bps:
                 raise ValueError("Fresh spread/order-book validation failed; no paper position opened.")
-            current_price = (
-                await BinancePublicFuturesMarket().get_mark_price(proposal.symbol)
-                if proposal.market == "futures"
-                else await BinancePublicMarket().get_last_price(proposal.symbol)
+            # Use executable BBO, not last-trade/mark price, for simulated entry.
+            execution_quote = float(
+                signal_features.get("best_ask" if proposal.side == "buy" else "best_bid") or 0
             )
-            price_deviation_pct = abs(proposal.entry_price - current_price) / current_price * 100
+            if execution_quote <= 0:
+                raise ValueError("Fresh executable best bid/ask is unavailable; no paper position opened.")
+
+            if proposal.market == "futures":
+                current_mark = await BinancePublicFuturesMarket().get_mark_price(proposal.symbol)
+                mark_deviation = abs(execution_quote - current_mark) / current_mark * 100
+                if mark_deviation > settings.max_proposal_price_deviation_pct:
+                    raise ValueError("Futures best bid/ask diverges from fresh mark price; no paper position opened.")
+            else:
+                last_price = await BinancePublicMarket().get_last_price(proposal.symbol)
+                quote_deviation = abs(execution_quote - last_price) / last_price * 100
+                if quote_deviation > settings.max_proposal_price_deviation_pct:
+                    raise ValueError("Spot best bid/ask diverges from fresh public ticker; no paper position opened.")
+
+            price_deviation_pct = abs(proposal.entry_price - execution_quote) / execution_quote * 100
             if price_deviation_pct > settings.max_proposal_price_deviation_pct:
-                raise ValueError("Market price moved beyond the allowed proposal deviation; no paper position opened.")
+                raise ValueError("Market quote moved beyond the allowed proposal deviation; no paper position opened.")
             simulated_fill = adverse_fill_price(
-                current_price, proposal.side, settings.paper_slippage_bps,
+                execution_quote, proposal.side, settings.paper_slippage_bps,
             )
             symbol_rules = await get_symbol_rules(proposal.market, proposal.symbol)
             normalized = normalize_paper_order(
@@ -155,6 +168,8 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
             result["normalized_order"] = {
                 "quantity": str(normalized.quantity),
                 "entry_price": str(normalized.entry_price),
+                "reference_best_bid": str(signal_features.get("best_bid")),
+                "reference_best_ask": str(signal_features.get("best_ask")),
                 "stop_loss": str(normalized.stop_loss),
                 "take_profit": str(normalized.take_profit),
                 "notional": str(normalized.notional),
