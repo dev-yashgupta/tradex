@@ -1,0 +1,29 @@
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    app_name: str = "ORBIT"
+    environment: str = "development"
+    database_url: str = "sqlite+aiosqlite:///./orbit.db"
+    cors_origins: str = "http://localhost:5173"
+    trading_mode: str = "paper"
+    live_trading_enabled: bool = False
+    binance_http_base: str = "https://api.binance.com"
+    quote_asset: str = "USDT"
+    min_quote_volume_24h: float = 5_000_000
+    max_scan_symbols: int = 40
+    gemini_api_key: str = ""
+    gemini_model: str = "gemini-2.5-flash"
+    deepseek_api_key: str = ""
+    deepseek_base_url: str = "https://api.deepseek.com"
+    deepseek_model: str = "deepseek-chat"
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-sonnet-4-5"
+    paper_starting_balance: float = 10_000
+    max_position_risk_pct: float = 0.25
+    max_portfolio_exposure_pct: float = 20
+    max_daily_loss_pct: float = 2
+    max_open_positions: int = 3
+    min_risk_reward: float = 1.5
+
+settings = Settings()
