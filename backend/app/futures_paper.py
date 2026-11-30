@@ -45,6 +45,7 @@ def validate_futures_paper_proposal(
     fee_rate: float, max_risk_pct: float, max_exposure_pct: float,
     max_positions: int, min_rr: float, min_confidence: float,
     maintenance_margin_rate: float = 0.005, max_leverage: int = 5,
+    current_daily_loss_pct: float = 0.0, max_daily_loss_pct: float = 2.0,
 ) -> FuturesRisk:
     reasons: list[str] = []
     side = side.lower()
@@ -66,6 +67,8 @@ def validate_futures_paper_proposal(
         reasons.append("Risk/reward is below the configured minimum.")
     if open_positions >= max_positions:
         reasons.append("Maximum open futures paper positions reached.")
+    if current_daily_loss_pct >= max_daily_loss_pct:
+        reasons.append("Daily loss circuit breaker active; Futures proposals are blocked.")
     notional = entry_price * quantity
     initial_margin = notional / leverage if leverage > 0 else float("inf")
     opening_fee = notional * fee_rate
