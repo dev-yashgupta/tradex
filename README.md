@@ -92,6 +92,21 @@ The dashboard exposes a SQLite-persisted autonomous control state:
 Pausing or activating the kill switch does **not** stop public market feeds or open-position monitors. Existing paper positions continue to be evaluated for stop/target/funding events. This is a local paper-trading safety control, not a substitute for an exchange-side emergency control. The API is intended to be bound to loopback for local development.
 
 
+
+## Portfolio valuation and position recovery
+
+The dashboard and autonomous risk checks use the same shared Spot/Futures portfolio valuation:
+
+- Open Spot positions are marked using a fresh WebSocket best bid, then public REST best bid; a REST last-price proxy is clearly labelled when the book is unavailable.
+- Open Futures positions are marked using a fresh mark-price event or public REST mark-price fallback. Mark price remains separate from executable bid/ask exit fills.
+- Equity includes Spot and Futures unrealized P&L, open entry fees, Futures funding, and isolated margin.
+- If any open position cannot be marked, available balance is set to zero and the daily-loss guard blocks new entries. The dashboard shows **Mark pending** rather than presenting the partial equity as reliable.
+- Open position symbols are pinned to WebSocket subscriptions after restart, even if they are no longer among the top-volume symbols.
+- Futures positions continue to be monitored while autonomous research is paused or disabled. Public REST mark/book fallbacks support recovery after a WebSocket restart.
+- SQLite startup migrations add missing legacy Spot/Futures ledger fields, including Futures funding and exit metadata.
+
+The conditional database entry permit is enforced inside both Spot and Futures paper executors. It re-checks persisted Pause/Kill state immediately before an entry write, so a proposal generated while the model is reasoning is rejected when the operator activates a stop.
+
 ## AI provider budgets, traces and usage
 
 ORBIT applies bounded external-provider calls:
