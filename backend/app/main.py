@@ -58,6 +58,10 @@ def _worker_status_update(name: str, state: str, **details):
     return dict(item)
 
 
+def _is_dashboard_market_event(event: dict) -> bool:
+    """Keep high-frequency raw depth snapshots on the backend analytics bus only."""
+    return not (event.get("type") == "market_event" and event.get("kind") == "depth_snapshot")
+
 def _signal_trigger_key(signals: list[dict]) -> tuple | None:
     """Stable identity for fresh actionable signals, keyed to their closed 1m candle."""
     entries = []
@@ -449,12 +453,16 @@ async def market_socket(websocket: WebSocket):
         return
     queue = hub.subscribe()
     try:
-        await websocket.send_json(hub.initial_snapshot())
+        initial = hub.initial_snapshot()
+        initial["latest"] = [event for event in initial.get("latest", []) if _is_dashboard_market_event(event)]
+        await websocket.send_json(initial)
         while True:
             try:
                 event = await asyncio.wait_for(queue.get(), timeout=15)
             except asyncio.TimeoutError:
                 await websocket.send_json({"type":"heartbeat","server_time":asyncio.get_running_loop().time()})
+                continue
+            if not _is_dashboard_market_event(event):
                 continue
             await websocket.send_json(event)
     except (WebSocketDisconnect, RuntimeError):
