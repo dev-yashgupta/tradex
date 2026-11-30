@@ -31,6 +31,10 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
         return {"status": "paused", "reason": control_state["reason"],
                 "control": control_state, "new_entries_allowed": False}
 
+    # End the control-read transaction before any network/model calls. In SQLite a
+    # long-lived read snapshot can delay an operator Pause/Kill writer.
+    await session.rollback()
+
     candidates = await BinancePublicMarket().scan()
     try:
         futures_candidates = await BinancePublicFuturesMarket().scan()
@@ -87,6 +91,10 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
         except (TypeError, ValueError):
             continue
 
+    # Persist scanner events and release the database transaction before the
+    # external AI providers run.
+    await session.commit()
+
     try:
         result = await asyncio.wait_for(
             OrbitOrchestrator().run_cycle(candidates, futures_candidates, memory, live_signals),
@@ -136,6 +144,8 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                              summary=item.get("summary", "")))
     session.add(AgentRun(agent="chief_orchestrator", status=result.get("status", "unknown"),
         summary=(result.get("summary") or result.get("reason") or "Cycle completed")[:2000]))
+    # Commit trace and AI audit records before reading the portfolio ledger.
+    await session.commit()
 
     closed_spot = (await session.execute(select(PaperOrder).where(PaperOrder.status == "closed"))).scalars().all()
     open_spot = (await session.execute(select(PaperOrder).where(PaperOrder.status == "open"))).scalars().all()
@@ -243,6 +253,9 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                     current_daily_loss_pct=daily_loss_pct,
                 )
                 if risk.approved:
+                    # Drop the portfolio read snapshot, then recheck the persistent
+                    # operator state immediately before obtaining the write permit.
+                    await session.rollback()
                     if not await acquire_entry_permit(session):
                         result["execution"] = {"status": "blocked_by_operator_control",
                             "reason": "Pause or kill switch changed while the AI proposal was in flight."}
@@ -267,6 +280,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                     current_daily_loss_pct=daily_loss_pct, current_exposure_pct=exposure_pct,
                     portfolio_equity=equity)
                 if decision.approved:
+                    await session.rollback()
                     if not await acquire_entry_permit(session):
                         result["execution"] = {"status": "blocked_by_operator_control",
                             "reason": "Pause or kill switch changed while the AI proposal was in flight."}
