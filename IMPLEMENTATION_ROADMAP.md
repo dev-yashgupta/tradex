@@ -42,6 +42,8 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 - SQLite-persisted operator pause/resume and a latched kill switch block new autonomous entries while leaving market data and open-position monitors running. Reset is explicit and does not auto-resume.
 - AI runtime caps provider calls per cycle, provider/cycle wall-clock time, concurrent requests, prompt characters, output tokens and Gemini tool calls. Provider/task traces persist token usage, latency, status, and request ID without saving prompts or secrets. Dollar-cost estimate remains null until current per-account rates are configured.
 - CI run `46391658265` passed backend tests and frontend production build for AI provider budgets, traces, usage APIs, and dashboard.
+- Shared portfolio tests cover marked Spot and Futures unrealized P&L and fail-closed missing marks. AI usage reporting distinguishes complete cost totals from partial subtotals; duplicate trace/usage routes are regression-tested.
+- CI run `46407935994` passed backend tests and frontend production build for the shared portfolio valuation, partial-cost accounting, unique route registration, and dashboard mark-pending warning.
 - Latest CI run `46390270328` passed backend tests and frontend production build, including control-state transitions, pause/kill short-circuit behavior and registered API route tests.
 
 ## Current implementation notes
