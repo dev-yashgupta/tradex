@@ -7,6 +7,7 @@ from app.market import BinancePublicMarket
 from app.schemas import TradeProposal, RiskDecision
 from app.execution import adverse_fill_price
 from app.exchange_rules import get_symbol_rules, round_price
+from app.control import acquire_entry_permit
 from decimal import Decimal
 
 async def execute_paper(session: AsyncSession, proposal: TradeProposal, decision: RiskDecision) -> PaperOrder:
@@ -14,6 +15,8 @@ async def execute_paper(session: AsyncSession, proposal: TradeProposal, decision
         raise ValueError("Risk guardian rejected proposal: " + "; ".join(decision.reasons))
     if proposal.market != "spot" or proposal.side != "buy":
         raise ValueError("This simulator currently supports Spot buy/long entries only.")
+    if not await acquire_entry_permit(session):
+        raise ValueError("Paper entry blocked by operator pause/kill switch.")
     # Proposal entry is already the independently validated adverse simulated fill.
     simulated_entry = proposal.entry_price
     entry_fee = simulated_entry * proposal.quantity * settings.paper_fee_rate
