@@ -19,6 +19,7 @@ from app.analytics import MarketAnalytics
 from app.backtesting import fetch_klines, fetch_funding_history, run_backtest
 from app.schemas import BacktestRequest, BacktestCompareRequest, WalkForwardRequest
 from app.walk_forward import run_walk_forward
+from app.exchange_rules import get_symbol_rules
 
 
 async def autonomous_worker(analytics: MarketAnalytics):
@@ -98,6 +99,26 @@ async def public_config():
             "futures_max_leverage":settings.paper_futures_max_leverage,
             "futures_maintenance_margin_rate_approx":settings.paper_futures_maintenance_margin_rate},
         "universe":{"quote_asset":settings.quote_asset,"min_quote_volume":settings.min_quote_volume_24h}}
+
+
+
+@app.get("/api/market/filters/{market}/{symbol}")
+async def market_symbol_filters(market: str, symbol: str):
+    try:
+        rules = await get_symbol_rules(market, symbol)
+        return {
+            "market": rules.market, "symbol": rules.symbol, "status": rules.status,
+            "contract_type": rules.contract_type, "quantity_filter": rules.quantity_filter,
+            "tick_size": str(rules.tick_size), "min_price": str(rules.min_price),
+            "max_price": str(rules.max_price), "step_size": str(rules.step_size),
+            "min_qty": str(rules.min_qty), "max_qty": str(rules.max_qty),
+            "min_notional": str(rules.min_notional),
+            "max_notional": str(rules.max_notional) if rules.max_notional is not None else None,
+        }
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, f"Exchange symbol filter lookup failed: {type(exc).__name__}")
 
 
 @app.get("/api/market/stream/status")
