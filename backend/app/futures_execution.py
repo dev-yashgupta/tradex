@@ -56,7 +56,8 @@ async def open_futures_paper_position(session: AsyncSession, proposal: dict, ris
         stop_loss=float(proposal["stop_loss"]), take_profit=float(proposal["take_profit"]),
         initial_margin=margin, maintenance_margin_rate=settings.paper_futures_maintenance_margin_rate,
         estimated_liquidation_price=liq, unrealized_pnl=0.0, fees_paid=opening_fee,
-        funding_paid=0.0, funding_rate=0.0, status="open",
+        funding_paid=0.0, funding_rate=float(proposal.get("funding_rate") or 0),
+        next_funding_time=proposal.get("next_funding_time"), status="open",
     )
     session.add(position)
     await session.commit()
