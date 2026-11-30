@@ -45,39 +45,51 @@ def build_tools(pending_proposals: list[dict]):
             ticker.raise_for_status()
             candles = client.get(f"{base}/api/v3/klines", params={"symbol":symbol,"interval":interval,"limit":limit})
             candles.raise_for_status()
-        closes = [float(k[4]) for k in candles.json()]
-        volumes = [float(k[5]) for k in candles.json()]
-        if len(closes) < 20:
+        klines = candles.json()
+        closes = [float(k[4]) for k in klines]
+        volumes = [float(k[5]) for k in klines]
+        if len(closes) < 21:
             return {"symbol":symbol,"error":"Insufficient candle history."}
         fast = sum(closes[-9:]) / 9
         slow = sum(closes[-21:]) / 21
-        latest = closes[-1]
         momentum_pct = (closes[-1] / closes[-6] - 1) * 100
         avg_volume = sum(volumes[-21:-1]) / 20
         volume_ratio = volumes[-1] / avg_volume if avg_volume else 0
         return {"symbol":symbol,"last_price":float(ticker.json()["price"]),"interval":interval,
-                "ema_proxy_fast_sma":fast,"ema_proxy_slow_sma":slow,"momentum_5_bars_pct":round(momentum_pct,4),
+                "fast_sma_9":fast,"slow_sma_21":slow,"momentum_5_bars_pct":round(momentum_pct,4),
                 "latest_volume_ratio":round(volume_ratio,3),"trend":"bullish" if fast>slow else "bearish",
-                "candle_count":len(closes),"note":"SMA proxies only; this is not a predictive model."}
+                "candle_count":len(closes),"note":"Simple moving-average and volume features; not a predictive model."}
 
     def get_risk_policy_tool() -> dict:
         """Read the hard-coded paper-trading risk constraints. These limits cannot be changed by the agent."""
         return {"mode":"paper_only","live_trading_enabled":False,"position_risk_pct":settings.max_position_risk_pct,
                 "max_portfolio_exposure_pct":settings.max_portfolio_exposure_pct,
                 "max_daily_loss_pct":settings.max_daily_loss_pct,"max_open_positions":settings.max_open_positions,
-                "minimum_risk_reward":settings.min_risk_reward,"futures":"research_only"}
+                "minimum_risk_reward":settings.min_risk_reward,"minimum_confidence":settings.min_agent_confidence,
+                "futures":"research_only"}
 
     def submit_paper_trade_proposal_tool(symbol: str, side: str, entry_price: float, stop_loss: float,
             take_profit: float, quantity: float, thesis: str, confidence: float,
             horizon_minutes: int = 5, market: str = "spot") -> dict:
-        """Submit one proposed Spot paper trade for independent risk validation. This never places a live exchange order."""
+        """Submit one proposed Spot paper buy for independent risk validation. This never places a live exchange order."""
         symbol = symbol.upper().strip()
         if not SYMBOL_RE.fullmatch(symbol) or not symbol.endswith("USDT"):
             return {"accepted":False,"reason":"Invalid USDT symbol."}
-        if market != "spot":
-            return {"accepted":False,"reason":"Futures are research-only until the futures paper simulator is implemented."}
+        if market != "spot" or side != "buy":
+            return {"accepted":False,"reason":"Only Spot buy/long paper proposals are enabled. Futures are research-only."}
         try:
-            proposal = TradeProposal(symbol=symbol,side=side,market=market,entry_price=entry_price,
+            with httpx.Client(timeout=8) as client:
+                quote = client.get(f"{settings.binance_http_base.rstrip('/')}/api/v3/ticker/price",params={"symbol":symbol})
+                quote.raise_for_status()
+                current_price = float(quote.json()["price"])
+        except Exception as exc:
+            return {"accepted":False,"reason":f"Fresh market quote unavailable: {type(exc).__name__}"}
+        deviation = abs(float(entry_price)-current_price)/current_price*100
+        if deviation > settings.max_proposal_price_deviation_pct:
+            return {"accepted":False,"reason":"Proposed entry is stale versus current market quote.",
+                    "current_price":current_price,"deviation_pct":round(deviation,4)}
+        try:
+            proposal = TradeProposal(symbol=symbol,side="buy",market="spot",entry_price=current_price,
                 stop_loss=stop_loss,take_profit=take_profit,quantity=quantity,thesis=thesis,
                 confidence=confidence,horizon_minutes=horizon_minutes)
         except Exception as exc:
@@ -86,6 +98,6 @@ def build_tools(pending_proposals: list[dict]):
             return {"accepted":False,"reason":"Only one proposal per agent cycle is allowed."}
         pending_proposals.append(proposal.model_dump())
         return {"accepted":True,"status":"awaiting_deterministic_risk_validation","symbol":symbol,
-                "market":"spot","message":"No exchange order was placed."}
+                "current_price":current_price,"market":"spot","message":"No exchange order was placed."}
 
     return [scan_market_tool, inspect_symbol_tool, get_risk_policy_tool, submit_paper_trade_proposal_tool]
