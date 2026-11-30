@@ -45,6 +45,28 @@ Official Binance references:
 - The liquidation estimate uses a fixed maintenance-margin rate and omits exchange notional tiers/maintenance amounts; it is not Binance-exact. Read `backend/docs/FUTURES_PAPER_MODEL.md` before interpreting simulator results.
 - Simulated fills are estimates, not guaranteed exchange fills. Fee and slippage assumptions are configurable.
 
+## Historical strategy backtesting
+
+The backtesting lab uses Binance public Spot and USDⓈ-M Futures OHLCV klines, plus historical Futures funding rates. No exchange account/API key is required.
+
+- Strategies: SMA 9/21 crossover and VWAP + momentum.
+- Markets: Spot long-only and Futures long/short, up to 5x simulated leverage.
+- Costs: configurable constant commission and adverse slippage; historical Futures funding uses the mark price returned with the funding record.
+- Entry: next candle open after the closed-candle signal. If stop and target are both hit within a candle, the stop is assumed first.
+- Validation: chronological 70/30 in-sample/out-of-sample split, win rate, profit factor, net profit, expectancy and drawdown.
+- Limits: 20,000 closed candles and 2,000 funding records per run.
+- Saved reports: SQLite; prior backtest summaries are included in agent research memory.
+
+OHLCV cannot reveal the true path inside a candle. Market impact, order-book execution, partial fills and dynamic account fee tiers are not modeled. The Futures OHLCV backtest does not simulate liquidation. Drawdown uses the closed-trade equity curve and can understate intratrade drawdown. See backend/docs/STRATEGY_BACKTESTING.md for the full method and assumptions.
+
+API:
+- POST /api/backtests/run
+- POST /api/backtests/compare
+- GET /api/backtests/recent?limit=20
+- GET /api/backtests/{backtest_id}
+
+Backtests are research only. No report enables live execution or automatically promotes a strategy.
+
 ## Quick start — Windows 11
 
 ### Backend
