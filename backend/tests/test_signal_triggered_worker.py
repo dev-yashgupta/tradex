@@ -10,6 +10,9 @@ def _signal(symbol="BTCUSDT", candle="2026-12-01T10:00:00+00:00", fresh=True):
         "features": {
             "signal_fresh": fresh,
             "last_candle_at": candle,
+            "depth_age_seconds": 0.1,
+            "depth_bids": [[99.9, 10]],
+            "depth_asks": [[100.1, 10]],
         },
     }
 
@@ -32,3 +35,15 @@ def test_signal_trigger_key_ignores_stale_or_unqualified_signals():
     no_candle["features"].pop("last_candle_at")
     assert _signal_trigger_key([no_candle]) is None
     assert _signal_trigger_key([]) is None
+
+
+
+def test_signal_trigger_key_ignores_missing_or_stale_depth():
+    missing = _signal()
+    missing["features"].pop("depth_bids")
+    assert _signal_trigger_key([missing]) is None
+
+    stale = _signal()
+    stale["features"]["depth_age_seconds"] = 5.0
+    # The configured max age defaults to two seconds, including the latency budget.
+    assert _signal_trigger_key([stale]) is None
