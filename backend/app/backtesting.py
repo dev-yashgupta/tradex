@@ -243,7 +243,8 @@ def run_backtest(
                     event = funding[funding_index]
                     if int(event["time"]) > position["entry_time"]:
                         rate = float(event["rate"])
-                        funding_mark = float(event.get("mark_price") or position["entry_price"])\n                        cashflow = -position["direction"] * funding_mark * position["quantity"] * rate
+                        funding_mark = float(event.get("mark_price") or position["entry_price"])
+                        cashflow = -position["direction"] * funding_mark * position["quantity"] * rate
                         position["funding_cashflow"] += cashflow
                     funding_index += 1
 
