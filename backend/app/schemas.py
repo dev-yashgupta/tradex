@@ -21,6 +21,8 @@ class TradeProposal(BaseModel):
     take_profit: float = Field(gt=0)
     quantity: float = Field(gt=0)
     leverage: int = Field(default=1, ge=1, le=5)
+    funding_rate: float | None = None
+    next_funding_time: int | None = Field(default=None, gt=0)
     thesis: str = Field(min_length=10, max_length=2000)
     confidence: float = Field(ge=0, le=1)
     horizon_minutes: int = Field(ge=1, le=1440)
