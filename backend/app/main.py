@@ -66,7 +66,12 @@ def _signal_trigger_key(signals: list[dict]) -> tuple | None:
         if item.get("signal_fresh") is not True or features.get("signal_fresh") is not True:
             continue
         candle_at = features.get("last_candle_at")
-        if not candle_at:
+        depth_age = features.get("depth_age_seconds")
+        depth_bids = features.get("depth_bids") or []
+        depth_asks = features.get("depth_asks") or []
+        if not candle_at or depth_age is None or not depth_bids or not depth_asks:
+            continue
+        if float(depth_age) + settings.paper_execution_latency_ms / 1000 > settings.paper_max_depth_age_seconds:
             continue
         entries.append((
             str(item.get("market") or ""),
