@@ -1,7 +1,7 @@
 import {useEffect,useState} from "react";
 import {Activity,BrainCircuit,RefreshCw,ShieldCheck,Wifi,Wallet,Radar,Bot,Radio,Signal} from "lucide-react";
-const API="http://127.0.0.1:8000";
-const WS="ws://127.0.0.1:8000/ws/market";
+const WS=(window.location.protocol==="https:"?"wss:":"ws:")+"//"+window.location.host+"/ws/market";
+async function apiFetch(path:string,init?:RequestInit){const response=await fetch(path,init);if(!response.ok){let detail="";try{const body=await response.clone().json();detail=body.detail??body.message??JSON.stringify(body)}catch{detail=await response.text()}throw new Error(`${init?.method??"GET"} ${path} failed (${response.status}): ${detail||response.statusText}`)}return response;}
 const localDateInput=(d:Date)=>{const shifted=new Date(d.getTime()-d.getTimezoneOffset()*60000);return shifted.toISOString().slice(0,16)};
 type Candidate={symbol:string;last_price:number;change_pct:number;quote_volume:number;score:number};
 type FuturesCandidate={symbol:string;last_price:number;change_pct:number;quote_volume:number;funding_rate:number;score:number};
@@ -10,13 +10,13 @@ type Quote={bid:number;ask:number;spread_bps:number|null;book_imbalance:number};
 export default function App(){
  const [health,setHealth]=useState<any>(null),[market,setMarket]=useState<Candidate[]>([]),[futures,setFutures]=useState<FuturesCandidate[]>([]),[runs,setRuns]=useState<AgentRun[]>([]),[portfolio,setPortfolio]=useState<any>(null),[signals,setSignals]=useState<any[]>([]),[futurePositions,setFuturePositions]=useState<any[]>([]),[backtestHistory,setBacktestHistory]=useState<any[]>([]),[btReport,setBtReport]=useState<any>(null),[btBusy,setBtBusy]=useState(false),[btError,setBtError]=useState(""),[btSymbol,setBtSymbol]=useState("BTCUSDT"),[btMarket,setBtMarket]=useState("spot"),[btInterval,setBtInterval]=useState("1m"),[btStrategy,setBtStrategy]=useState("sma_cross"),[btLeverage,setBtLeverage]=useState("1"),[btStart,setBtStart]=useState(()=>localDateInput(new Date(Date.now()-7*86400000))),[btEnd,setBtEnd]=useState(()=>localDateInput(new Date())),[wfHistory,setWfHistory]=useState<any[]>([]),[wfReport,setWfReport]=useState<any>(null),[wfBusy,setWfBusy]=useState(false),[wfError,setWfError]=useState(""),[control,setControl]=useState<any>(null),[controlBusy,setControlBusy]=useState(false),[killArmed,setKillArmed]=useState(false),[resetArmed,setResetArmed]=useState(false),[controlError,setControlError]=useState(""),[aiUsage,setAiUsage]=useState<any>(null),[aiTraces,setAiTraces]=useState<any[]>([]),[portfolioHistory,setPortfolioHistory]=useState<any>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
  const [wsState,setWsState]=useState("CONNECTING"),[feeds,setFeeds]=useState<Record<string,any>>({}),[spotQuotes,setSpotQuotes]=useState<Record<string,Quote>>({}),[futureQuotes,setFutureQuotes]=useState<Record<string,Quote>>({}),[lastTrades,setLastTrades]=useState<Record<string,any>>({});
- async function refresh(){try{const [h,m,r,p,f,s,fp,bh,wh,ctl,usage,traces,ph]=await Promise.all([fetch(API+"/api/health"),fetch(API+"/api/market/scan"),fetch(API+"/api/agents/runs"),fetch(API+"/api/paper/portfolio"),fetch(API+"/api/market/futures/scan").then(x=>x.ok?x.json():{items:[]}).catch(()=>({items:[]})),fetch(API+"/api/market/signals").then(x=>x.ok?x.json():{signals:[]}).catch(()=>({signals:[]})),fetch(API+"/api/paper/futures/positions").then(x=>x.ok?x.json():[]).catch(()=>[]),fetch(API+"/api/backtests/recent?limit=10").then(x=>x.ok?x.json():[]).catch(()=>[]),fetch(API+"/api/backtests/walk-forward/recent?limit=10").then(x=>x.ok?x.json():[]).catch(()=>[]),fetch(API+"/api/system/control").then(x=>x.ok?x.json():null).catch(()=>null),fetch(API+"/api/ai/usage?limit=100").then(x=>x.ok?x.json():null).catch(()=>null),fetch(API+"/api/ai/traces?limit=25").then(x=>x.ok?x.json():[]).catch(()=>[]),fetch(API+"/api/paper/portfolio/history?limit=1440").then(x=>x.ok?x.json():null).catch(()=>null)]);if(!h.ok||!m.ok||!r.ok||!p.ok)throw Error();setHealth(await h.json());setMarket((await m.json()).items);setRuns(await r.json());setPortfolio(await p.json());setFutures(f.items??[]);setSignals(s.signals??[]);setFuturePositions(fp??[]);setBacktestHistory(bh??[]);setWfHistory(wh??[]);setControl(ctl);setAiUsage(usage);setAiTraces(traces??[]);setPortfolioHistory(ph);setError("")}catch{setError("Backend unavailable. Start FastAPI on port 8000.")}}
+ async function refresh(){try{const [h,m,r,p,f,s,fp,bh,wh,ctl,usage,traces,ph]=await Promise.all([apiFetch("/api/health"),apiFetch("/api/market/scan"),apiFetch("/api/agents/runs"),apiFetch("/api/paper/portfolio"),apiFetch("/api/market/futures/scan").then(x=>x.ok?x.json():{items:[]}).catch(()=>({items:[]})),apiFetch("/api/market/signals").then(x=>x.ok?x.json():{signals:[]}).catch(()=>({signals:[]})),apiFetch("/api/paper/futures/positions").then(x=>x.ok?x.json():[]).catch(()=>[]),apiFetch("/api/backtests/recent?limit=10").then(x=>x.ok?x.json():[]).catch(()=>[]),apiFetch("/api/backtests/walk-forward/recent?limit=10").then(x=>x.ok?x.json():[]).catch(()=>[]),apiFetch("/api/system/control").then(x=>x.ok?x.json():null).catch(()=>null),apiFetch("/api/ai/usage?limit=100").then(x=>x.ok?x.json():null).catch(()=>null),apiFetch("/api/ai/traces?limit=25").then(x=>x.ok?x.json():[]).catch(()=>[]),apiFetch("/api/paper/portfolio/history?limit=1440").then(x=>x.ok?x.json():null).catch(()=>null)]);if(!h.ok||!m.ok||!r.ok||!p.ok)throw Error();setHealth(await h.json());setMarket((await m.json()).items);setRuns(await r.json());setPortfolio(await p.json());setFutures(f.items??[]);setSignals(s.signals??[]);setFuturePositions(fp??[]);setBacktestHistory(bh??[]);setWfHistory(wh??[]);setControl(ctl);setAiUsage(usage);setAiTraces(traces??[]);setPortfolioHistory(ph);setError("")}catch(e:any){setError(e?.message??"Backend unavailable. Start FastAPI on port 8000.")}}
 
  async function runBacktest(compare:boolean){
   setBtBusy(true);setBtError("");setBtReport(null);
   try{
    const payload={symbol:btSymbol.trim().toUpperCase(),market:btMarket,strategy:btStrategy,strategies:["sma_cross","vwap_momentum"],interval:btInterval,start_time_ms:new Date(btStart).getTime(),end_time_ms:new Date(btEnd).getTime(),starting_balance:10000,fee_rate:null,slippage_bps:5,risk_per_trade_pct:0.25,max_exposure_pct:20,stop_pct:0.004,take_profit_rr:1.8,leverage:Number(btLeverage),train_fraction:0.7};
-   const response=await fetch(API+(compare?"/api/backtests/compare":"/api/backtests/run"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+   const response=await apiFetch((compare?"/api/backtests/compare":"/api/backtests/run"),{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
    const data=await response.json();if(!response.ok)throw Error(data.detail??"Backtest failed");
    setBtReport(data);await refresh();
   }catch(e:any){setBtError(e?.message??"Backtest failed. Check backend logs.");}
@@ -27,7 +27,7 @@ export default function App(){
   setWfBusy(true);setWfError("");setWfReport(null);
   try{
    const payload={symbol:btSymbol.trim().toUpperCase(),market:btMarket,strategies:["sma_cross","vwap_momentum"],interval:btInterval,start_time_ms:new Date(btStart).getTime(),end_time_ms:new Date(btEnd).getTime(),starting_balance:10000,fee_rate:null,slippage_bps:5,risk_per_trade_pct:0.25,max_exposure_pct:20,leverage:Number(btLeverage),folds:3,initial_train_fraction:0.5,minimum_training_trades:5,stop_pct_grid:[0.002,0.003,0.004,0.006],take_profit_rr_grid:[1.5,1.8,2.0,2.5]};
-   const response=await fetch(API+"/api/backtests/walk-forward",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+   const response=await apiFetch("/api/backtests/walk-forward",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
    const data=await response.json();if(!response.ok)throw Error(data.detail??"Walk-forward study failed");
    setWfReport(data);await refresh();
   }catch(e:any){setWfError(e?.message??"Walk-forward study failed. Check backend logs.");}
@@ -38,7 +38,7 @@ export default function App(){
   setControlBusy(true);setControlError("");
   try{
    const endpoint=action==="pause"?"/api/system/pause":action==="resume"?"/api/system/resume":action==="kill"?"/api/system/kill-switch":"/api/system/reset-kill-switch";
-   const response=await fetch(API+endpoint,{
+   const response=await apiFetch(endpoint,{
     method:"POST",
     headers:action==="reset"?{"Content-Type":"application/json"}:undefined,
     body:action==="reset"?JSON.stringify({confirmation:"RESET ORBIT"}):undefined
@@ -49,7 +49,7 @@ export default function App(){
   }catch(e:any){setControlError(e?.message??"Control action failed.");}
   finally{setControlBusy(false);}
  }
- async function investigate(){setBusy(true);try{const r=await fetch(API+"/api/agents/run-cycle",{method:"POST"});if(!r.ok)throw Error();await refresh()}catch{setError("Agent run failed. Check backend logs and configured API keys.")}finally{setBusy(false)}}
+ async function investigate(){setBusy(true);try{const r=await apiFetch("/api/agents/run-cycle",{method:"POST"});if(!r.ok)throw Error();await refresh()}catch{setError("Agent run failed. Check backend logs and configured API keys.")}finally{setBusy(false)}}
  useEffect(()=>{
   let socket:WebSocket|undefined,retry=1000,stopped=false,timer:number|undefined;
   function connect(){if(stopped)return;socket=new WebSocket(WS);socket.onopen=()=>{setWsState("CONNECTED");retry=1000};
