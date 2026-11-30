@@ -21,6 +21,7 @@ def validate_and_size_futures(
     *, side: str, entry_price: float, stop_loss: float, take_profit: float,
     quantity: float, leverage: int, available_balance: float,
     open_positions: int, current_exposure: float, equity: float, confidence: float,
+    current_daily_loss_pct: float = 0.0,
 ) -> FuturesRisk:
     return validate_futures_paper_proposal(
         side=side, entry_price=entry_price, stop_loss=stop_loss, take_profit=take_profit,
@@ -33,6 +34,8 @@ def validate_and_size_futures(
         min_confidence=settings.min_agent_confidence,
         maintenance_margin_rate=settings.paper_futures_maintenance_margin_rate,
         max_leverage=settings.paper_futures_max_leverage,
+        current_daily_loss_pct=current_daily_loss_pct,
+        max_daily_loss_pct=settings.max_daily_loss_pct,
     )
 
 
