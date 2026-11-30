@@ -34,3 +34,21 @@ jobs:
           node-version: "22"
       - run: npm install
       - run: npm run build
+
+  windows-setup-and-build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run Windows setup script
+        run: cmd /c scripts\setup_windows.bat
+      - name: Run backend tests in Windows virtual environment
+        run: backend\.venv\Scripts\python.exe -m pytest
+      - name: Build frontend on Windows
+        run: npm --prefix frontend run build
