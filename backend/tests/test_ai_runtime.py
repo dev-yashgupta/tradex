@@ -85,3 +85,66 @@ def test_orchestrator_refuses_to_call_models_without_gemini_key(monkeypatch):
     assert result["tool_proposal"] is None
     assert result["agent_traces"] == []
     assert result["ai_usage"]["agent_calls"] == 0
+
+
+def test_specialist_reviews_are_skipped_without_optional_provider_keys(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "")
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    messages, traces = asyncio.run(OrbitOrchestrator()._specialist_reviews(
+        [], [], [], AICallBudget(maximum=3),
+    ))
+    assert {m.agent for m in messages} == {"market_context_analyst", "independent_research"}
+    assert all(m.status == "skipped" for m in messages)
+    assert traces == []
+
+
+def test_specialist_review_records_provider_usage(monkeypatch):
+    from app.config import settings
+    import app.orchestrator as orchestrator_module
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+
+    class FakeProvider:
+        async def analyze_with_usage(self, prompt):
+            return ProviderResult(
+                provider="deepseek", model="deepseek-flash", text='{"ok":true}',
+                input_tokens=100, output_tokens=30, total_tokens=130,
+                duration_ms=42, request_id="fake-request",
+            )
+
+    monkeypatch.setattr(orchestrator_module, "DeepSeekProvider", FakeProvider)
+    messages, traces = asyncio.run(OrbitOrchestrator()._specialist_reviews(
+        [], [], [], AICallBudget(maximum=3),
+    ))
+    assert len(messages) == 1
+    assert messages[0].status == "ok"
+    assert traces[0]["provider"] == "deepseek"
+    assert traces[0]["input_tokens"] == 100
+    assert traces[0]["output_tokens"] == 30
+    assert traces[0]["duration_ms"] == 42
+    assert traces[0]["request_id"] == "fake-request"
+
+
+def test_specialist_timeout_is_recorded_and_does_not_raise(monkeypatch):
+    from app.config import settings
+    import app.orchestrator as orchestrator_module
+
+    monkeypatch.setattr(settings, "deepseek_api_key", "test-key")
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    monkeypatch.setattr(settings, "ai_provider_timeout_seconds", 0.01)
+
+    class SlowProvider:
+        async def analyze_with_usage(self, prompt):
+            await asyncio.sleep(0.1)
+            raise AssertionError("should be cancelled by timeout")
+
+    monkeypatch.setattr(orchestrator_module, "DeepSeekProvider", SlowProvider)
+    messages, traces = asyncio.run(OrbitOrchestrator()._specialist_reviews(
+        [], [], [], AICallBudget(maximum=3),
+    ))
+    assert messages[0].status == "error"
+    assert traces[0]["status"] == "timeout"
+    assert traces[0]["error_type"] == "TimeoutError"
