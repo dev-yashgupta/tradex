@@ -20,7 +20,7 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 | 3 | Agent runtime: specialist roles, tool allow-list, task/event trace, memory, budgets and failure handling | Implemented baseline; provider timeouts, call/token budgets and persisted traces CI verified; richer task state machine pending |
 | 4 | Strategy research: indicator signals, paper execution, historical backtests and report persistence | Partial; execution assumptions need stronger validation |
 | 5 | Walk-forward validation and bounded parameter research with untouched test windows | Implemented; CI verified; historical run validation pending |
-| 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | In progress; filters and BBO fills implemented, depth/latency pending |
+| 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | In progress; filters/BBO fills and top-20 depth feed normalization implemented; depth-aware partial fills and latency modeling pending |
 | 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; persistent equity snapshots, drawdown history, race-safe permits, restart recovery and worker health observability implemented; actual forward-test evidence pending |
 | 8 | Integration/end-to-end tests, security review, local packaging and operator guide | In progress; Windows setup/launcher scripts and operator documentation CI checked; local Windows smoke test and security review pending |
 
@@ -59,6 +59,7 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 - AI usage cost totals are now shown only when both provider input/output rates and token usage are known for every call; otherwise only a labelled partial subtotal is exposed. AI routes are registered once.
 - CI run `46407768501` passed backend tests and frontend production build after the shared portfolio, AI cost accounting, and route clean-up changes.
 
+- Top-20 partial depth snapshots are ingested for Spot and USD-M Futures public feeds. They are telemetry only; the simulator still uses BBO plus fixed adverse slippage and does not yet model depth consumption, partial fills or execution latency.
 - The current Futures liquidation estimate is a constant-maintenance-rate approximation, not Binance's tiered liquidation engine.
 - The current OHLCV backtester cannot reconstruct intrabar tick order, order-book queue priority, market impact, partial fills, or full liquidation behavior.
 - The existing agent trace and paper ledger are not yet a production-grade event-sourced execution ledger.
