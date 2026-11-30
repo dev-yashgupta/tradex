@@ -22,7 +22,7 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 | 5 | Walk-forward validation and bounded parameter research with untouched test windows | Implemented; CI verified; historical run validation pending |
 | 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | In progress; depth-walk full-fill simulation, weighted average price, impact cap, stale-book/latency gate and BBO consistency checks implemented; durable partial fills and calibrated latency replay pending |
 | 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; persistent equity snapshots, drawdown history, race-safe permits, restart recovery and worker health observability implemented; actual forward-test evidence pending |
-| 8 | Integration/end-to-end tests, security review, local packaging and operator guide | In progress; Windows setup script, backend tests and frontend build now run in Windows CI; local workstation smoke test and security review pending |
+| 8 | Integration/end-to-end tests, security review, local packaging and operator guide | In progress; Windows setup script, backend tests, frontend build and FastAPI startup smoke test now run in Windows CI; local workstation smoke test and security review pending |
 
 ## Completion rules
 
