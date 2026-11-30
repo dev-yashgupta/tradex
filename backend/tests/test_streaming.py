@@ -72,3 +72,23 @@ def test_hub_bounds_symbol_quote_and_trade_flow_caches():
         assert len({":".join(key.split(":")[:2]) for key in hub.latest}) <= 2
         assert len(hub.trade_flow) <= 2
     asyncio.run(run())
+
+
+def test_open_position_symbols_are_pinned_outside_the_top_volume_watchlist():
+    async def run():
+        from app.streaming import MarketDataSupervisor
+        supervisor = MarketDataSupervisor()
+        supervisor.base_spot_symbols = ["BTCUSDT", "ETHUSDT"]
+        supervisor.base_futures_symbols = ["BTCUSDT"]
+        await supervisor.set_priority_symbols(["XRPUSDT"], ["SOLUSDT"])
+        assert supervisor.workers[0].symbols == ("BTCUSDT", "ETHUSDT", "XRPUSDT")
+        assert supervisor.workers[1].symbols == ("BTCUSDT", "SOLUSDT")
+        assert supervisor.workers[2].symbols == ("BTCUSDT", "SOLUSDT")
+
+        # A subsequent normal watchlist refresh must preserve the open-position symbols.
+        supervisor.base_spot_symbols = ["ETHUSDT"]
+        supervisor.base_futures_symbols = ["ETHUSDT"]
+        await supervisor._apply_watchlists()
+        assert "XRPUSDT" in supervisor.workers[0].symbols
+        assert "SOLUSDT" in supervisor.workers[1].symbols
+    asyncio.run(run())
