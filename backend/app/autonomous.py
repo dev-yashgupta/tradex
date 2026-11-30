@@ -1,74 +1,136 @@
-"""Autonomous research -> multi-agent review -> Gemini proposal -> deterministic paper risk gate."""
+"""Autonomous scan -> live-signal review -> model investigation -> deterministic risk -> paper execution."""
 from datetime import datetime, timezone
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
-from app.db import AgentRun, PaperOrder
+from app.db import AgentRun, PaperOrder, FuturesPaperPosition
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.orchestrator import OrbitOrchestrator
 from app.schemas import TradeProposal
 from app.risk import validate_proposal
 from app.paper import execute_paper
+from app.futures_execution import validate_and_size_futures, open_futures_paper_position
 
-async def run_autonomous_cycle(session: AsyncSession) -> dict:
-    if settings.trading_mode!="paper" or settings.live_trading_enabled:
-        return {"status":"blocked","reason":"This build permits paper mode only."}
-    candidates=await BinancePublicMarket().scan()
+
+async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
+    if settings.trading_mode != "paper" or settings.live_trading_enabled:
+        return {"status": "blocked", "reason": "This build permits paper mode only."}
+
+    candidates = await BinancePublicMarket().scan()
     try:
-        futures_candidates=await BinancePublicFuturesMarket().scan()
-        futures_error=None
+        futures_candidates = await BinancePublicFuturesMarket().scan()
+        futures_error = None
     except Exception as exc:
-        futures_candidates=[]
-        futures_error=type(exc).__name__
-    session.add(AgentRun(agent="market_scanner",status="ok",summary=f"Ranked {len(candidates)} liquid Binance Spot USDT markets."))
-    session.add(AgentRun(agent="futures_market_scanner",status="ok" if futures_candidates else "unavailable",
-        summary=f"Found {len(futures_candidates)} liquid USD-M USDT contracts." if futures_candidates else f"Futures public data unavailable: {futures_error or 'no qualified contracts'}"))
-    prior_runs=(await session.execute(select(AgentRun).order_by(desc(AgentRun.id)).limit(12))).scalars().all()
-    prior_orders=(await session.execute(select(PaperOrder).order_by(desc(PaperOrder.id)).limit(8))).scalars().all()
-    memory=[{"agent":r.agent,"status":r.status,"summary":r.summary} for r in reversed(prior_runs)]
-    memory.extend([{"type":"paper_trade","symbol":o.symbol,"side":o.side,"status":o.status,
-        "entry":o.entry_price,"exit":o.exit_price,"realized_pnl":o.realized_pnl} for o in prior_orders])
-    result=await OrbitOrchestrator().run_cycle(candidates,futures_candidates,memory)
-    for item in result.get("specialists",[]):
-        session.add(AgentRun(agent=item.get("agent","specialist"),status=item.get("status","error"),summary=item.get("summary","")))
-    session.add(AgentRun(agent="chief_orchestrator",status=result.get("status","unknown"),
+        futures_candidates, futures_error = [], type(exc).__name__
+
+    live_signals = analytics.snapshot(include_inactive=False) if analytics else []
+    session.add(AgentRun(agent="market_scanner", status="ok",
+        summary=f"Ranked {len(candidates)} liquid Binance Spot USDT markets."))
+    session.add(AgentRun(agent="futures_market_scanner", status="ok" if futures_candidates else "unavailable",
+        summary=f"Found {len(futures_candidates)} liquid USD-M USDT contracts." if futures_candidates
+        else f"Futures public data unavailable: {futures_error or 'no qualified contracts'}"))
+    session.add(AgentRun(agent="scalping_analytics", status="ok" if live_signals else "no_signal",
+        summary=f"Reviewed {len(live_signals)} fresh live streaming watch signals."))
+
+    prior_runs = (await session.execute(select(AgentRun).order_by(desc(AgentRun.id)).limit(12))).scalars().all()
+    prior_spot = (await session.execute(select(PaperOrder).order_by(desc(PaperOrder.id)).limit(8))).scalars().all()
+    prior_futures = (await session.execute(select(FuturesPaperPosition).order_by(desc(FuturesPaperPosition.id)).limit(8))).scalars().all()
+    memory = [{"agent": r.agent, "status": r.status, "summary": r.summary} for r in reversed(prior_runs)]
+    memory.extend([{"type": "spot_paper_trade", "symbol": o.symbol, "side": o.side, "status": o.status,
+        "entry": o.entry_price, "exit": o.exit_price, "realized_pnl": o.realized_pnl} for o in prior_spot])
+    memory.extend([{"type": "futures_paper_trade", "symbol": p.symbol, "side": p.side, "status": p.status,
+        "leverage": p.leverage, "entry": p.entry_price, "exit": p.exit_price,
+        "realized_pnl": p.realized_pnl, "funding_cashflow": p.funding_paid} for p in prior_futures])
+
+    result = await OrbitOrchestrator().run_cycle(candidates, futures_candidates, memory, live_signals)
+    for item in result.get("specialists", []):
+        session.add(AgentRun(agent=item.get("agent", "specialist"), status=item.get("status", "error"),
+                             summary=item.get("summary", "")))
+    session.add(AgentRun(agent="chief_orchestrator", status=result.get("status", "unknown"),
         summary=(result.get("summary") or result.get("reason") or "Cycle completed")[:2000]))
-    closed_orders=(await session.execute(select(PaperOrder).where(PaperOrder.status=="closed"))).scalars().all()
-    open_orders=(await session.execute(select(PaperOrder).where(PaperOrder.status=="open"))).scalars().all()
-    realized_total=sum(float(order.realized_pnl or 0) for order in closed_orders)
-    equity=max(0,settings.paper_starting_balance+realized_total)
-    open_notional=sum(order.entry_price*order.quantity for order in open_orders)
-    available_balance=max(0,equity-open_notional)
-    exposure_pct=(open_notional/equity*100) if equity else 100
-    today=datetime.now(timezone.utc).date()
-    daily_realized=sum(float(order.realized_pnl or 0) for order in closed_orders
-        if order.closed_at and order.closed_at.date()==today)
-    daily_loss_pct=max(0,-daily_realized)/max(equity,1)*100
-    raw=result.get("tool_proposal")
+
+    closed_spot = (await session.execute(select(PaperOrder).where(PaperOrder.status == "closed"))).scalars().all()
+    open_spot = (await session.execute(select(PaperOrder).where(PaperOrder.status == "open"))).scalars().all()
+    closed_futures = (await session.execute(select(FuturesPaperPosition).where(FuturesPaperPosition.status != "open"))).scalars().all()
+    open_futures = (await session.execute(select(FuturesPaperPosition).where(FuturesPaperPosition.status == "open"))).scalars().all()
+
+    spot_realized = sum(float(o.realized_pnl or 0) for o in closed_spot)
+    futures_realized = sum(float(p.realized_pnl or 0) for p in closed_futures)
+    equity = max(0.0, settings.paper_starting_balance + spot_realized + futures_realized)
+    spot_notional = sum(o.entry_price * o.quantity for o in open_spot)
+    futures_notional = sum(p.entry_price * p.quantity for p in open_futures)
+    futures_margin = sum(p.initial_margin for p in open_futures)
+    available_balance = max(0.0, equity - spot_notional - futures_margin)
+    exposure_notional = spot_notional + futures_notional
+    exposure_pct = exposure_notional / equity * 100 if equity else 100
+    open_count = len(open_spot) + len(open_futures)
+
+    today = datetime.now(timezone.utc).date()
+    daily_spot = sum(float(o.realized_pnl or 0) for o in closed_spot
+        if o.closed_at and o.closed_at.date() == today)
+    daily_futures = sum(float(p.realized_pnl or 0) for p in closed_futures
+        if p.closed_at and p.closed_at.date() == today)
+    daily_loss_pct = max(0.0, -(daily_spot + daily_futures)) / max(equity, 1) * 100
+
+    raw = result.get("tool_proposal")
     if raw:
         try:
-            proposal=TradeProposal.model_validate(raw)
-            decision=validate_proposal(proposal,available_balance,len(open_orders),
-                current_daily_loss_pct=daily_loss_pct,current_exposure_pct=exposure_pct,portfolio_equity=equity)
-            if decision.approved:
-                order=await execute_paper(session,proposal,decision)
-                result["execution"]={"status":"paper_order_created","order_id":order.id,"symbol":order.symbol,
-                    "entry_price":order.entry_price}
-                session.add(AgentRun(agent="risk_guardian",status="approved",summary=f"Approved paper proposal {proposal.symbol}."))
-                session.add(AgentRun(agent="paper_executor",status="simulated",summary=f"Created simulated Spot buy for {proposal.symbol}."))
+            proposal = TradeProposal.model_validate(raw)
+            if proposal.market == "futures":
+                direction = "long" if proposal.side == "buy" else "short"
+                risk = validate_and_size_futures(
+                    side=direction, entry_price=proposal.entry_price, stop_loss=proposal.stop_loss,
+                    take_profit=proposal.take_profit, quantity=proposal.quantity, leverage=proposal.leverage,
+                    available_balance=available_balance, open_positions=open_count,
+                    current_exposure=exposure_notional, equity=equity, confidence=proposal.confidence,
+                )
+                if risk.approved:
+                    position = await open_futures_paper_position(session, proposal.model_dump(), risk)
+                    result["execution"] = {"status": "futures_paper_position_opened", "position_id": position.id,
+                        "symbol": position.symbol, "side": position.side, "leverage": position.leverage,
+                        "entry_price": position.entry_price, "estimated_liquidation_price": position.estimated_liquidation_price,
+                        "liquidation_model": "constant maintenance-margin-rate approximation"}
+                    session.add(AgentRun(agent="risk_guardian", status="approved",
+                        summary=f"Approved isolated Futures paper {direction} {proposal.symbol} at {proposal.leverage}x."))
+                    session.add(AgentRun(agent="futures_paper_executor", status="simulated",
+                        summary=f"Opened isolated Futures paper {direction} {proposal.symbol}; no exchange order."))
+                else:
+                    result["execution"] = {"status": "rejected", "reasons": risk.reasons}
+                    session.add(AgentRun(agent="risk_guardian", status="rejected",
+                        summary="Futures proposal rejected: " + "; ".join(risk.reasons)[:1800]))
             else:
-                result["execution"]={"status":"rejected","reasons":decision.reasons}
-                session.add(AgentRun(agent="risk_guardian",status="rejected",summary="; ".join(decision.reasons)[:2000]))
+                decision = validate_proposal(proposal, available_balance, open_count,
+                    current_daily_loss_pct=daily_loss_pct, current_exposure_pct=exposure_pct,
+                    portfolio_equity=equity)
+                if decision.approved:
+                    order = await execute_paper(session, proposal, decision)
+                    result["execution"] = {"status": "spot_paper_order_created", "order_id": order.id,
+                        "symbol": order.symbol, "entry_price": order.entry_price}
+                    session.add(AgentRun(agent="risk_guardian", status="approved",
+                        summary=f"Approved Spot paper proposal {proposal.symbol}."))
+                    session.add(AgentRun(agent="paper_executor", status="simulated",
+                        summary=f"Created simulated Spot buy for {proposal.symbol}."))
+                else:
+                    result["execution"] = {"status": "rejected", "reasons": decision.reasons}
+                    session.add(AgentRun(agent="risk_guardian", status="rejected",
+                        summary="Spot proposal rejected: " + "; ".join(decision.reasons)[:1800]))
         except Exception as exc:
-            result["execution"]={"status":"invalid_proposal","reason":type(exc).__name__}
-            session.add(AgentRun(agent="risk_guardian",status="error",summary=f"Proposal validation failed: {type(exc).__name__}"))
+            result["execution"] = {"status": "invalid_proposal", "reason": type(exc).__name__}
+            session.add(AgentRun(agent="risk_guardian", status="error",
+                summary=f"Proposal validation failed: {type(exc).__name__}"))
     else:
-        result["execution"]={"status":"no_trade","reason":"The agent did not submit a proposal; no-trade is a valid decision."}
+        result["execution"] = {"status": "no_trade", "reason": "No valid proposal; no-trade is a valid decision."}
+
     await session.commit()
-    result["candidate_count"]=len(candidates)
-    result["futures_candidate_count"]=len(futures_candidates)
-    result["futures_data_error"]=futures_error
-    result["paper_portfolio"]={"equity":round(equity,2),"available_balance":round(available_balance,2),
-        "open_positions":len(open_orders),"exposure_pct":round(exposure_pct,3),"daily_loss_pct":round(daily_loss_pct,4)}
-    result["mode"]="autonomous_paper"
+    result["candidate_count"] = len(candidates)
+    result["futures_candidate_count"] = len(futures_candidates)
+    result["futures_data_error"] = futures_error
+    result["live_signal_count"] = len(live_signals)
+    result["paper_portfolio"] = {
+        "equity": round(equity, 2), "available_balance": round(available_balance, 2),
+        "open_positions": open_count, "spot_open_notional": round(spot_notional, 2),
+        "futures_open_notional": round(futures_notional, 2), "futures_margin_used": round(futures_margin, 2),
+        "exposure_pct": round(exposure_pct, 3), "daily_loss_pct": round(daily_loss_pct, 4),
+    }
+    result["mode"] = "autonomous_paper"
     return result
