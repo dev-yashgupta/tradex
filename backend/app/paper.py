@@ -50,6 +50,15 @@ async def monitor_open_paper_orders(session: AsyncSession, market_quotes: dict[s
         book_age = quote.get("book_age_seconds")
         use_book = bid > 0 and book_age is not None and 0 <= float(book_age) <= settings.max_scalp_signal_age_seconds
         exit_reference = bid if use_book else current
+        reference_name = "best_bid" if use_book else "last_price"
+        if not use_book:
+            try:
+                rest_book = await BinancePublicMarket().get_book_ticker(order.symbol)
+                exit_reference = float(rest_book["bid"])
+                reference_name = "rest_best_bid"
+            except Exception:
+                # Last trade remains a documented fallback when public BBO is unavailable.
+                pass
         exit_fill = adverse_fill_price(exit_reference, "sell", settings.paper_slippage_bps)
         try:
             rules = await get_symbol_rules("spot", order.symbol)
@@ -65,7 +74,7 @@ async def monitor_open_paper_orders(session: AsyncSession, market_quotes: dict[s
         order.status = "closed"
         order.closed_at = datetime.now(timezone.utc)
         closed.append({"id":order.id,"symbol":order.symbol,"reason":exit_reason,
-                       "exit_reference": "best_bid" if use_book else "last_price",
+                       "exit_reference": reference_name,
                        "exit_price":exit_fill,"realized_pnl":order.realized_pnl,"fees_paid":order.fees_paid})
     if closed:
         await session.commit()
