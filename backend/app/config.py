@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     max_scalp_signal_age_seconds: int = 20
     max_scalp_candle_age_seconds: int = 150
     max_futures_mark_age_seconds: int = 20
+    portfolio_snapshot_interval_seconds: int = 60
     ai_provider_timeout_seconds: int = 30
     ai_cycle_timeout_seconds: int = 90
     ai_max_agent_calls_per_cycle: int = 3
