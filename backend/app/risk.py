@@ -10,6 +10,8 @@ def validate_proposal(p: TradeProposal, available_balance: float, open_positions
         reasons.append("Futures are research-only until a separately validated futures simulator is implemented.")
     if p.market == "spot" and p.side != "buy":
         reasons.append("Spot simulator accepts buy/long entries only; it does not simulate spot short selling.")
+    if p.confidence < settings.min_agent_confidence:
+        reasons.append("Agent confidence is below the configured minimum.")
     if p.side == "buy" and p.stop_loss >= p.entry_price:
         reasons.append("For a buy/long proposal, stop loss must be below entry.")
     if p.side == "sell" and p.stop_loss <= p.entry_price:
@@ -35,4 +37,6 @@ def validate_proposal(p: TradeProposal, available_balance: float, open_positions
     max_notional = min(max_qty * p.entry_price, available_balance)
     if p.quantity * p.entry_price > max_notional:
         reasons.append("Requested quantity exceeds deterministic position-risk budget.")
+    if current_exposure_pct + (p.quantity * p.entry_price / max(available_balance, 1) * 100) > settings.max_portfolio_exposure_pct:
+        reasons.append("Proposal would exceed the total portfolio exposure limit.")
     return RiskDecision(approved=not reasons,reasons=reasons,max_notional=round(max_notional,8))
