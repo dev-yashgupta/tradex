@@ -162,3 +162,23 @@ def test_agent_accepts_real_analytics_snapshot_timestamp_shape(monkeypatch):
                   "proposal from actual MarketAnalytics snapshot shape",0.9)
     assert result["accepted"] is True
     assert pending[0]["entry_price"] == 100.01
+
+
+
+def test_live_signal_tool_returns_depth_summary_without_raw_levels():
+    signal = _fresh_long_signal()
+    signal["features"].update({
+        "depth_imbalance": 0.25,
+        "depth_age_seconds": 0.1,
+        "depth_bids": [[99.9, 5], [99.8, 6]],
+        "depth_asks": [[100.1, 4], [100.2, 7]],
+    })
+    tools = build_tools([], [signal])
+    get_signals = next(x for x in tools if x.__name__ == "get_live_scalping_signals_tool")
+    result = get_signals("spot", 12)
+    features = result["items"][0]["features"]
+    assert features["depth_imbalance"] == 0.25
+    assert features["depth_age_seconds"] == 0.1
+    assert "depth_bids" not in features
+    assert "depth_asks" not in features
+    assert len(signal["features"]["depth_bids"]) == 2
