@@ -110,3 +110,35 @@ def test_in_sample_position_is_flattened_at_train_test_boundary(monkeypatch):
     assert report["trades"][0]["exit_time"] == split_time
     assert report["trades"][0]["exit_reason"] == "train_test_boundary"
     assert report["out_of_sample_metrics"]["total_trades"] == 0
+
+
+def test_futures_funding_is_applied_before_train_test_boundary_flatten(monkeypatch):
+    rows = candles()
+    rows[23]["high"] = 100.1
+    rows[23]["low"] = 99.9
+    signal_once(monkeypatch)
+    split_time = rows[24]["open_time"]
+    report = backtesting.run_backtest(
+        rows, market="futures", strategy="sma_cross", symbol="BTCUSDT", interval="1m",
+        starting_balance=10_000, fee_rate=0, slippage_bps=0, leverage=1,
+        split_timestamp_ms=split_time,
+        funding_records=[{"time": rows[23]["close_time"], "rate": 0.001, "mark_price": 101.0}],
+    )
+    trade = report["trades"][0]
+    assert trade["exit_reason"] == "train_test_boundary"
+    assert trade["exit_time"] == split_time
+    assert trade["funding_cashflow"] < 0
+    assert trade["net_pnl"] == pytest.approx(trade["funding_cashflow"])
+
+
+def test_backtest_uses_bounded_indicator_lookback(monkeypatch):
+    rows = candles(60)
+    seen = []
+    def fake_signal(history, strategy, market):
+        seen.append(len(history))
+        return None
+    monkeypatch.setattr(backtesting, "strategy_signal", fake_signal)
+    backtesting.run_backtest(rows, market="spot", strategy="sma_cross",
+        symbol="BTCUSDT", interval="1m", fee_rate=0, slippage_bps=0)
+    assert seen
+    assert max(seen) == 22
