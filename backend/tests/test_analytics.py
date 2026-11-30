@@ -158,3 +158,26 @@ def test_futures_latest_event_cache_keeps_book_and_mark_bounded():
     assert len(analytics.states) <= 2
     assert len(analytics.latest_events) <= 4
     assert {item["kind"] for item in analytics.market_event_snapshot()} == {"book_ticker", "mark_price"}
+
+
+def test_depth_snapshot_is_exposed_as_telemetry_without_changing_signal():
+    from datetime import datetime, timezone
+    analytics = MarketAnalytics()
+    for index in range(25):
+        analytics.ingest({
+            "type": "market_event", "market": "spot", "symbol": "BTCUSDT",
+            "kind": "kline", "received_at": datetime.now(timezone.utc).isoformat(),
+            "payload": {"is_closed": True, "open_time": index * 60000,
+                "open": 100, "high": 101, "low": 99, "close": 100 + index * 0.1, "volume": 10},
+        })
+    analytics.ingest({
+        "type": "market_event", "market": "spot", "symbol": "BTCUSDT",
+        "kind": "depth_snapshot", "received_at": datetime.now(timezone.utc).isoformat(),
+        "payload": {"bid_quote_depth": 600, "ask_quote_depth": 400,
+            "best_bid": 102, "best_ask": 103, "bids": [[102, 5]], "asks": [[103, 4]]},
+    })
+    state = analytics.states["spot:BTCUSDT"]
+    assert state["depth"]["best_bid"] == 102
+    assert state["features"]["depth_bid_quote"] == 600
+    assert state["features"]["depth_ask_quote"] == 400
+    assert state["features"]["depth_imbalance"] == 0.2
