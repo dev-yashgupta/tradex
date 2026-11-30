@@ -2,7 +2,7 @@
 
 ORBIT is an agentic crypto-market research and **autonomous paper-trading** platform. Specialist model providers review market evidence, a Gemini chief agent can call allow-listed market tools, and a deterministic risk guardian validates every proposal before a simulator records a paper position.
 
-> **Safety boundary:** paper mode only. There is no authenticated exchange order client or live order-placement endpoint in this build. Futures are public-data research-only until a dedicated futures simulator is implemented. Never expose provider or exchange secrets to agents or the frontend.
+> **Safety boundary:** paper mode only. There is no authenticated exchange order client or live order-placement endpoint in this build. Spot paper trading and an approximate isolated USDⓈ-M Futures paper simulator are enabled; Futures liquidation is an estimate, not an exchange calculation. Never expose provider or exchange secrets to agents or the frontend.
 
 ## Agent team
 
@@ -11,7 +11,7 @@ ORBIT is an agentic crypto-market research and **autonomous paper-trading** plat
 - Independent reviewer — Claude: challenges the trade thesis and identifies missing evidence and risks.
 - Technical analysis — Python: computes deterministic candle/volume features; no model training.
 - Risk guardian — Python: applies hard position-size, risk/reward, exposure, daily-loss and confidence gates.
-- Paper executor — Python: simulates Spot buy entries, fees, slippage and stop/target exits.
+- Paper executors — Python: simulates Spot buy entries and isolated Futures long/short positions with fees, slippage, funding cashflows, mark-price exits and an approximate liquidation threshold.
 - Persistent memory — SQLite: stores agent activity, paper trades and outcomes.
 
 Model identifiers are configurable in `backend/.env`. Verify model access and IDs in each provider console before use.
@@ -26,7 +26,10 @@ The backend has a public-only Binance WebSocket market-data supervisor:
 - Reconnect with exponential backoff, planned 23-hour connection rotation, feed health/staleness state and bounded subscriber queues.
 - A local FastAPI WebSocket at `/ws/market` broadcasts normalized events to the dashboard.
 - REST remains available for full market snapshots; WebSockets are for incremental updates.
-- Only a bounded latest-event cache and short rolling trade-flow window are kept in memory. High-frequency raw ticks are not written to SQLite.
+- A bounded market analytics service merges the split Futures `/public` book-ticker feed with `/market` trades/mark-price/klines by symbol.
+- Deterministic 1m scalping features include SMA trend, momentum, RSI, ATR, rolling VWAP, relative volume, spread, order-book imbalance and recent buy/sell flow.
+- Only fresh watch signals meeting configured thresholds are exposed to the agent tools; signals are research cues, not predictive guarantees.
+- A bounded latest-event cache and short rolling trade-flow window are kept in memory. High-frequency raw ticks are not written to SQLite.
 
 Official Binance references:
 - Spot stream format, combined streams, ping frames and 24h connection duration: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md
@@ -38,7 +41,8 @@ Official Binance references:
 - `TRADING_MODE=paper` and `LIVE_TRADING_ENABLED=false` are enforced.
 - `AUTONOMOUS_PAPER_ENABLED=true` starts the autonomous research loop when the backend launches.
 - Spot paper proposals are gated by deterministic risk checks.
-- Futures market data is visible for research only. No futures leverage or order is simulated yet.
+- Futures paper positions support isolated long/short simulation up to configurable 5x leverage, with margin reservation, funding cashflows, fees, slippage, mark-price stops/targets and estimated liquidation handling.
+- The liquidation estimate uses a fixed maintenance-margin rate and omits exchange notional tiers/maintenance amounts; it is not Binance-exact. Read `backend/docs/FUTURES_PAPER_MODEL.md` before interpreting simulator results.
 - Simulated fills are estimates, not guaranteed exchange fills. Fee and slippage assumptions are configurable.
 
 ## Quick start — Windows 11
@@ -68,7 +72,10 @@ npm run dev
 Dashboard: http://localhost:5173  
 Backend API docs: http://127.0.0.1:8000/docs  
 Market WebSocket: ws://127.0.0.1:8000/ws/market  
-Feed status: http://127.0.0.1:8000/api/market/stream/status
+Feed status: http://127.0.0.1:8000/api/market/stream/status  
+Scalping signals: http://127.0.0.1:8000/api/market/signals  
+Futures paper positions: http://127.0.0.1:8000/api/paper/futures/positions  
+Futures paper portfolio: http://127.0.0.1:8000/api/paper/futures/portfolio
 
 ## Run tests
 
