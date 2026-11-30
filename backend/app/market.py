@@ -3,7 +3,7 @@ from app.config import settings
 from app.schemas import MarketCandidate
 
 class BinancePublicMarket:
-    """Public market-data client. Intentionally contains no authenticated order methods."""
+    """Public Spot market data; deliberately has no authenticated order methods."""
     async def scan(self, limit: int | None = None) -> list[MarketCandidate]:
         url = f"{settings.binance_http_base.rstrip('/')}/api/v3/ticker/24hr"
         async with httpx.AsyncClient(timeout=12) as client:
@@ -38,3 +38,40 @@ class BinancePublicMarket:
             response.raise_for_status()
             rows = response.json()
         return {str(row["symbol"]):float(row["price"]) for row in rows if row.get("symbol") and row.get("price")}
+
+class BinancePublicFuturesMarket:
+    """Public USD-M perpetual market research; no account or order endpoints."""
+    async def scan(self, limit: int | None = None) -> list[dict]:
+        base = settings.binance_futures_http_base.rstrip("/")
+        async with httpx.AsyncClient(timeout=12) as client:
+            tickers_response = await client.get(f"{base}/fapi/v1/ticker/24hr")
+            tickers_response.raise_for_status()
+            funding_response = await client.get(f"{base}/fapi/v1/premiumIndex")
+            funding_response.raise_for_status()
+        funding_rows = funding_response.json()
+        if isinstance(funding_rows, dict):
+            funding_rows = [funding_rows]
+        funding = {row.get("symbol"):row for row in funding_rows}
+        ranked = []
+        for row in tickers_response.json():
+            symbol = str(row.get("symbol",""))
+            if not symbol.endswith(settings.quote_asset) or not symbol.isalnum():
+                continue
+            try:
+                volume=float(row.get("quoteVolume",0)); price=float(row.get("lastPrice",0))
+                change=float(row.get("priceChangePercent",0))
+            except (TypeError,ValueError):
+                continue
+            if volume < settings.min_quote_volume_24h or price <= 0:
+                continue
+            premium=funding.get(symbol,{})
+            try:
+                rate=float(premium.get("lastFundingRate",0))
+            except (TypeError,ValueError):
+                rate=0.0
+            score=min(volume/50_000_000,5)+min(abs(change),10)*0.25
+            ranked.append({"symbol":symbol,"last_price":price,"change_pct":change,"quote_volume":volume,
+                "funding_rate":rate,"next_funding_time":premium.get("nextFundingTime"),
+                "mark_price":float(premium.get("markPrice",price) or price),"score":round(score,3)})
+        ranked.sort(key=lambda x:x["score"],reverse=True)
+        return ranked[:limit or settings.max_scan_symbols]
