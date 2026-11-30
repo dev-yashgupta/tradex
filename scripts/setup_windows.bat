@@ -3,14 +3,20 @@ setlocal
 for %%I in ("%~dp0..") do set "ROOT=%%~fI"
 cd /d "%ROOT%"
 
-where py >nul 2>&1
+REM Use python.exe from PATH. The legacy Windows "py" launcher is optional.
+where python >nul 2>&1
 if errorlevel 1 (
-  echo ERROR: Python launcher not found. Install Python 3.11 and enable the py launcher.
+  echo ERROR: python.exe was not found on PATH.
+  echo Open a new terminal after installing Python, then check: python --version
+  echo If needed, rerun the Python installer and enable "Add python.exe to PATH".
   exit /b 1
 )
-py -3.11 --version
+
+python --version
+python -c "import sys; print('Using Python:', sys.executable); raise SystemExit(0 if sys.version_info >= (3,11) else 1)"
 if errorlevel 1 (
-  echo ERROR: Python 3.11 is required for the documented Windows setup.
+  echo ERROR: ORBIT requires Python 3.11 or newer.
+  echo Your Python installation is too old or could not be started.
   exit /b 1
 )
 
@@ -26,9 +32,16 @@ if errorlevel 1 (
 )
 
 if not exist "backend\.venv\Scripts\python.exe" (
-  echo Creating backend virtual environment...
-  py -3.11 -m venv backend\.venv
+  echo Creating backend virtual environment using the Python version found on PATH...
+  python -m venv backend\.venv
   if errorlevel 1 exit /b 1
+)
+
+call "backend\.venv\Scripts\python.exe" -c "import sys; print('Virtual environment Python:', sys.version); raise SystemExit(0 if sys.version_info >= (3,11) else 1)"
+if errorlevel 1 (
+  echo ERROR: Existing backend\.venv is not usable with Python 3.11 or newer.
+  echo Delete backend\.venv and rerun this setup script.
+  exit /b 1
 )
 
 echo Installing backend dependencies...
