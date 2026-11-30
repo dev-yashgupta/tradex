@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from app.config import settings
-from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun, AIAgentTrace
+from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun, AIAgentTrace, PortfolioSnapshot
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.autonomous import run_autonomous_cycle
 from app.paper import execute_paper, monitor_open_paper_orders
@@ -22,7 +22,7 @@ from app.schemas import BacktestRequest, BacktestCompareRequest, WalkForwardRequ
 from app.walk_forward import run_walk_forward
 from app.exchange_rules import get_symbol_rules
 from app.control import (get_system_control, control_snapshot, pause_system, resume_system, activate_kill_switch, reset_kill_switch)
-from app.portfolio import get_paper_portfolio_snapshot
+from app.portfolio import get_paper_portfolio_snapshot, record_paper_equity_snapshot
 from app.schemas import KillSwitchResetRequest
 
 
@@ -93,10 +93,13 @@ async def paper_position_monitor(analytics: MarketAnalytics):
                 }
                 spot_closed = await monitor_open_paper_orders(session, spot_quotes)
                 futures_closed = await monitor_futures_paper_positions(session, analytics.market_event_snapshot())
+                snapshot = await record_paper_equity_snapshot(session, analytics)
             _worker_status_update(
                 "paper_position_monitor", "ok",
                 spot_positions_closed=len(spot_closed),
                 futures_positions_closed=len(futures_closed),
+                portfolio_snapshot_recorded=bool(snapshot.get("recorded")),
+                latest_portfolio_snapshot_id=snapshot.get("snapshot_id"),
             )
         except asyncio.CancelledError:
             raise
@@ -464,6 +467,44 @@ async def futures_portfolio(session: AsyncSession=Depends(get_session)):
 async def paper_portfolio(request: Request, session: AsyncSession=Depends(get_session)):
     return await get_paper_portfolio_snapshot(session, getattr(request.app.state, "analytics", None))
 
+
+
+@app.get("/api/paper/portfolio/history")
+async def paper_portfolio_history(
+    limit: int = 1440,
+    session: AsyncSession = Depends(get_session),
+):
+    limit = max(2, min(limit, 5000))
+    rows = (await session.execute(
+        select(PortfolioSnapshot).order_by(desc(PortfolioSnapshot.id)).limit(limit)
+    )).scalars().all()
+    rows = list(reversed(rows))
+    points = [{
+        "id": row.id, "created_at": row.created_at.isoformat(),
+        "equity": row.equity, "available_balance": row.available_balance,
+        "realized_pnl": row.realized_pnl, "unrealized_pnl": row.unrealized_pnl,
+        "exposure_pct": row.exposure_pct, "daily_loss_pct": row.daily_loss_pct,
+        "open_positions": row.open_positions, "marking_complete": row.marking_complete,
+        "marking_warnings": json.loads(row.warnings_json or "[]"),
+    } for row in rows]
+    peak = 0.0
+    max_drawdown = 0.0
+    complete_count = 0
+    for point in points:
+        if not point["marking_complete"]:
+            continue
+        complete_count += 1
+        equity = float(point["equity"])
+        peak = max(peak, equity)
+        if peak > 0:
+            max_drawdown = max(max_drawdown, (peak - equity) / peak * 100)
+    return {
+        "snapshot_count": len(points),
+        "complete_snapshot_count": complete_count,
+        "incomplete_snapshot_count": len(points) - complete_count,
+        "max_drawdown_pct": round(max_drawdown, 4),
+        "points": points,
+    }
 
 
 @app.post("/api/paper/proposals")
