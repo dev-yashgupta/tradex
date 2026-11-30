@@ -241,7 +241,8 @@ def test_kill_switch_changed_during_ai_review_blocks_the_proposed_entry(monkeypa
             async with sessions() as session:
                 result = await autonomous_module.run_autonomous_cycle(session, FakeAnalytics())
                 assert result["execution"]["status"] == "blocked_by_operator_control"
-                assert result["control"]["new_entries_allowed"] is True  # cycle-start snapshot only
+                assert result["control"]["new_entries_allowed"] is False
+                assert result["control"]["kill_switch"] is True
                 rows = (await session.execute(select(PaperOrder))).scalars().all()
                 assert rows == []
             async with sessions() as control_session:
