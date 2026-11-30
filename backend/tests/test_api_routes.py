@@ -26,3 +26,9 @@ def test_ai_usage_and_trace_routes_are_registered_once():
     paths = [getattr(route,"path","") for route in app.routes]
     assert paths.count("/api/ai/traces") == 1
     assert paths.count("/api/ai/usage") == 1
+
+
+def test_portfolio_history_endpoint_is_registered():
+    from app.main import app
+    paths = [getattr(route,"path","") for route in app.routes]
+    assert paths.count("/api/paper/portfolio/history") == 1
