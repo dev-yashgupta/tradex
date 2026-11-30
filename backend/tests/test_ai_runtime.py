@@ -119,13 +119,16 @@ def test_specialist_review_records_provider_usage(monkeypatch):
     messages, traces = asyncio.run(OrbitOrchestrator()._specialist_reviews(
         [], [], [], AICallBudget(maximum=3),
     ))
-    assert len(messages) == 1
-    assert messages[0].status == "ok"
-    assert traces[0]["provider"] == "deepseek"
-    assert traces[0]["input_tokens"] == 100
-    assert traces[0]["output_tokens"] == 30
-    assert traces[0]["duration_ms"] == 42
-    assert traces[0]["request_id"] == "fake-request"
+    analyst_message = next(message for message in messages if message.agent == "market_context_analyst")
+    skipped_message = next(message for message in messages if message.agent == "independent_research")
+    assert analyst_message.status == "ok"
+    assert skipped_message.status == "skipped"
+    analyst_trace = next(trace for trace in traces if trace["agent"] == "market_context_analyst")
+    assert analyst_trace["provider"] == "deepseek"
+    assert analyst_trace["input_tokens"] == 100
+    assert analyst_trace["output_tokens"] == 30
+    assert analyst_trace["duration_ms"] == 42
+    assert analyst_trace["request_id"] == "fake-request"
 
 
 def test_specialist_timeout_is_recorded_and_does_not_raise(monkeypatch):
@@ -145,6 +148,10 @@ def test_specialist_timeout_is_recorded_and_does_not_raise(monkeypatch):
     messages, traces = asyncio.run(OrbitOrchestrator()._specialist_reviews(
         [], [], [], AICallBudget(maximum=3),
     ))
-    assert messages[0].status == "error"
-    assert traces[0]["status"] == "timeout"
-    assert traces[0]["error_type"] == "TimeoutError"
+    analyst_message = next(message for message in messages if message.agent == "market_context_analyst")
+    skipped_message = next(message for message in messages if message.agent == "independent_research")
+    analyst_trace = next(trace for trace in traces if trace["agent"] == "market_context_analyst")
+    assert analyst_message.status == "error"
+    assert skipped_message.status == "skipped"
+    assert analyst_trace["status"] == "timeout"
+    assert analyst_trace["error_type"] == "TimeoutError"
