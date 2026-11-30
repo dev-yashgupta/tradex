@@ -51,5 +51,19 @@ class Settings(BaseSettings):
     max_scalp_signal_age_seconds: int = 20
     max_scalp_candle_age_seconds: int = 150
     max_futures_mark_age_seconds: int = 20
+    ai_provider_timeout_seconds: int = 30
+    ai_cycle_timeout_seconds: int = 90
+    ai_max_agent_calls_per_cycle: int = 3
+    ai_max_concurrent_calls: int = 2
+    ai_max_prompt_chars: int = 12_000
+    ai_specialist_max_output_tokens: int = 700
+    ai_orchestrator_max_output_tokens: int = 1_800
+    ai_max_tool_calls_per_cycle: int = 6
+    ai_gemini_input_usd_per_million: float = 0.0
+    ai_gemini_output_usd_per_million: float = 0.0
+    ai_deepseek_input_usd_per_million: float = 0.0
+    ai_deepseek_output_usd_per_million: float = 0.0
+    ai_anthropic_input_usd_per_million: float = 0.0
+    ai_anthropic_output_usd_per_million: float = 0.0
 
 settings = Settings()
