@@ -1,7 +1,7 @@
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", extra="ignore")
+    model_config = SettingsConfigDict(env_file=".env",env_file_encoding="utf-8",extra="ignore")
     app_name: str = "ORBIT"
     environment: str = "development"
     database_url: str = "sqlite+aiosqlite:///./orbit.db"
@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     autonomous_interval_seconds: int = 180
     paper_monitor_interval_seconds: int = 3
     binance_http_base: str = "https://api.binance.com"
+    binance_futures_http_base: str = "https://fapi.binance.com"
     quote_asset: str = "USDT"
     min_quote_volume_24h: float = 5_000_000
     max_scan_symbols: int = 40
