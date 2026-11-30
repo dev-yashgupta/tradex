@@ -15,7 +15,7 @@ from app.paper import execute_paper
 from app.execution import adverse_fill_price
 from app.exchange_rules import get_symbol_rules, normalize_paper_order
 from app.futures_execution import validate_and_size_futures, open_futures_paper_position
-from app.control import get_system_control, control_snapshot, acquire_entry_permit
+from app.control import get_system_control, control_snapshot, EntryPermitDenied
 
 
 async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
@@ -253,24 +253,18 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                     current_daily_loss_pct=daily_loss_pct,
                 )
                 if risk.approved:
-                    # Drop the portfolio read snapshot, then recheck the persistent
-                    # operator state immediately before obtaining the write permit.
+                    # Drop the portfolio read snapshot; the executor acquires the
+                    # conditional DB permit and holds it through the entry commit.
                     await session.rollback()
-                    if not await acquire_entry_permit(session):
-                        result["execution"] = {"status": "blocked_by_operator_control",
-                            "reason": "Pause or kill switch changed while the AI proposal was in flight."}
-                        session.add(AgentRun(agent="risk_guardian", status="blocked",
-                            summary="Futures paper entry cancelled by operator control before commit."))
-                    else:
-                        position = await open_futures_paper_position(session, proposal.model_dump(), risk)
-                        result["execution"] = {"status": "futures_paper_position_opened", "position_id": position.id,
+                    position = await open_futures_paper_position(session, proposal.model_dump(), risk)
+                    result["execution"] = {"status": "futures_paper_position_opened", "position_id": position.id,
                         "symbol": position.symbol, "side": position.side, "leverage": position.leverage,
                         "entry_price": position.entry_price, "estimated_liquidation_price": position.estimated_liquidation_price,
                         "liquidation_model": "constant maintenance-margin-rate approximation"}
-                        session.add(AgentRun(agent="risk_guardian", status="approved",
-                            summary=f"Approved isolated Futures paper {direction} {proposal.symbol} at {proposal.leverage}x."))
-                        session.add(AgentRun(agent="futures_paper_executor", status="simulated",
-                            summary=f"Opened isolated Futures paper {direction} {proposal.symbol}; no exchange order."))
+                    session.add(AgentRun(agent="risk_guardian", status="approved",
+                        summary=f"Approved isolated Futures paper {direction} {proposal.symbol} at {proposal.leverage}x."))
+                    session.add(AgentRun(agent="futures_paper_executor", status="simulated",
+                        summary=f"Opened isolated Futures paper {direction} {proposal.symbol}; no exchange order."))
                 else:
                     result["execution"] = {"status": "rejected", "reasons": risk.reasons}
                     session.add(AgentRun(agent="risk_guardian", status="rejected",
@@ -281,23 +275,21 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                     portfolio_equity=equity)
                 if decision.approved:
                     await session.rollback()
-                    if not await acquire_entry_permit(session):
-                        result["execution"] = {"status": "blocked_by_operator_control",
-                            "reason": "Pause or kill switch changed while the AI proposal was in flight."}
-                        session.add(AgentRun(agent="risk_guardian", status="blocked",
-                            summary="Spot paper entry cancelled by operator control before commit."))
-                    else:
-                        order = await execute_paper(session, proposal, decision)
-                        result["execution"] = {"status": "spot_paper_order_created", "order_id": order.id,
-                            "symbol": order.symbol, "entry_price": order.entry_price}
-                        session.add(AgentRun(agent="risk_guardian", status="approved",
-                            summary=f"Approved Spot paper proposal {proposal.symbol}."))
-                        session.add(AgentRun(agent="paper_executor", status="simulated",
-                            summary=f"Created simulated Spot buy for {proposal.symbol}."))
+                    order = await execute_paper(session, proposal, decision)
+                    result["execution"] = {"status": "spot_paper_order_created", "order_id": order.id,
+                        "symbol": order.symbol, "entry_price": order.entry_price}
+                    session.add(AgentRun(agent="risk_guardian", status="approved",
+                        summary=f"Approved Spot paper proposal {proposal.symbol}."))
+                    session.add(AgentRun(agent="paper_executor", status="simulated",
+                        summary=f"Created simulated Spot buy for {proposal.symbol}."))
                 else:
                     result["execution"] = {"status": "rejected", "reasons": decision.reasons}
                     session.add(AgentRun(agent="risk_guardian", status="rejected",
                         summary="Spot proposal rejected: " + "; ".join(decision.reasons)[:1800]))
+        except EntryPermitDenied as exc:
+            result["execution"] = {"status": "blocked_by_operator_control", "reason": str(exc)[:300]}
+            session.add(AgentRun(agent="risk_guardian", status="blocked",
+                summary="Paper entry cancelled by persistent operator control."))
         except Exception as exc:
             result["execution"] = {"status": "rejected_before_execution", "reason": str(exc)[:300]}
             session.add(AgentRun(agent="risk_guardian", status="error",
