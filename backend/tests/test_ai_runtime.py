@@ -56,8 +56,10 @@ def test_trace_summary_aggregates_calls_tokens_and_known_costs():
     assert summary["input_tokens"] == 30
     assert summary["output_tokens"] == 12
     assert summary["total_tokens"] == 42
-    assert summary["estimated_cost_usd"] == pytest.approx(0.01)
-    assert summary["cost_estimate_configured"] is True
+    assert summary["estimated_cost_usd"] is None
+    assert summary["partial_cost_estimate_usd"] == pytest.approx(0.01)
+    assert summary["cost_estimate_configured"] is False
+    assert summary["cost_estimate_partial"] is True
 
 
 def test_provider_result_has_stable_usage_schema():
@@ -155,3 +157,10 @@ def test_specialist_timeout_is_recorded_and_does_not_raise(monkeypatch):
     assert skipped_message.status == "skipped"
     assert analyst_trace["status"] == "timeout"
     assert analyst_trace["error_type"] == "TimeoutError"
+
+
+def test_partial_provider_rate_configuration_does_not_invent_zero_cost(monkeypatch):
+    from app.config import settings
+    monkeypatch.setattr(settings,"ai_gemini_input_usd_per_million",1.0)
+    monkeypatch.setattr(settings,"ai_gemini_output_usd_per_million",0.0)
+    assert estimate_provider_cost("google",1000,1000) is None
