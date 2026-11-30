@@ -12,7 +12,7 @@ from app.orchestrator import OrbitOrchestrator
 from app.schemas import TradeProposal
 from app.risk import validate_proposal
 from app.paper import execute_paper
-from app.execution import adverse_fill_price
+from app.execution import adverse_fill_price, simulate_depth_fill
 from app.exchange_rules import get_symbol_rules, normalize_paper_order
 from app.futures_execution import validate_and_size_futures, open_futures_paper_position
 from app.control import get_system_control, control_snapshot, EntryPermitDenied
@@ -200,9 +200,26 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
             price_deviation_pct = abs(proposal.entry_price - execution_quote) / execution_quote * 100
             if price_deviation_pct > settings.max_proposal_price_deviation_pct:
                 raise ValueError("Market quote moved beyond the allowed proposal deviation; no paper position opened.")
-            simulated_fill = adverse_fill_price(
-                execution_quote, proposal.side, settings.paper_slippage_bps,
+            depth_levels = signal_features.get("depth_asks" if proposal.side == "buy" else "depth_bids") or []
+            depth_age = signal_features.get("depth_age_seconds")
+            if depth_age is None:
+                raise ValueError("Fresh order-book depth is unavailable; refusing a synthetic BBO-only entry.")
+            depth_fill = simulate_depth_fill(
+                depth_levels, proposal.quantity, proposal.side,
+                max_impact_bps=settings.paper_max_depth_impact_bps,
+                depth_age_seconds=float(depth_age),
+                latency_ms=settings.paper_execution_latency_ms,
+                max_depth_age_seconds=settings.paper_max_depth_age_seconds,
+                extra_slippage_bps=settings.paper_slippage_bps,
             )
+            if depth_fill["status"] != "filled":
+                raise ValueError(
+                    "Depth-aware paper fill rejected: "
+                    + str(depth_fill.get("reason") or depth_fill["status"])
+                    + " (filled " + format(depth_fill.get("filled_quantity", 0), ".8g")
+                    + " of " + format(proposal.quantity, ".8g") + ")."
+                )
+            simulated_fill = float(depth_fill["fill_price"])
             symbol_rules = await get_symbol_rules(proposal.market, proposal.symbol)
             normalized = normalize_paper_order(
                 symbol_rules, side=proposal.side, entry_price=simulated_fill,
@@ -223,6 +240,8 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                 "stop_loss": str(normalized.stop_loss),
                 "take_profit": str(normalized.take_profit),
                 "notional": str(normalized.notional),
+                "execution_model": "depth_walk_full_fill",
+                "depth_fill": depth_fill,
                 "quantity_filter": symbol_rules.quantity_filter,
                 "tick_size": str(symbol_rules.tick_size),
                 "step_size": str(symbol_rules.step_size),
