@@ -58,3 +58,17 @@ def test_hub_keeps_latest_and_bounds_subscriber_queue():
         assert "spot:BTCUSDT:agg_trade" in hub.latest
         hub.unsubscribe(queue)
     asyncio.run(run())
+
+
+def test_hub_bounds_symbol_quote_and_trade_flow_caches():
+    async def run():
+        hub = MarketDataHub(queue_size=5, history_size=10, max_tracked_symbols=2)
+        for symbol in ["BTCUSDT", "ETHUSDT", "SOLUSDT", "XRPUSDT"]:
+            await hub.publish({"type":"market_event","market":"spot","symbol":symbol,"kind":"book_ticker",
+                "payload":{"bid":100,"ask":101,"bid_qty":1,"ask_qty":1}})
+            await hub.publish({"type":"market_event","market":"spot","symbol":symbol,"kind":"agg_trade",
+                "payload":{"quote_quantity":10,"aggressor":"buy"}})
+        assert len(hub._symbol_last_seen) <= 2
+        assert len(hub.latest) <= 2
+        assert len(hub.trade_flow) <= 2
+    asyncio.run(run())
