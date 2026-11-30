@@ -58,6 +58,19 @@ def _worker_status_update(name: str, state: str, **details):
     return dict(item)
 
 
+def _compact_dashboard_signals(signals: list[dict]) -> list[dict]:
+    """Expose signal summaries by default; raw depth levels are opt-in for API clients."""
+    compact = []
+    for item in signals:
+        row = dict(item)
+        features = dict(row.get("features") or {})
+        features.pop("depth_bids", None)
+        features.pop("depth_asks", None)
+        row["features"] = features
+        compact.append(row)
+    return compact
+
+
 def _is_dashboard_market_event(event: dict) -> bool:
     """Keep high-frequency raw depth snapshots on the backend analytics bus only."""
     return not (event.get("type") == "market_event" and event.get("kind") == "depth_snapshot")
@@ -435,12 +448,18 @@ async def market_stream_status():
 
 
 @app.get("/api/market/signals")
-async def market_signals(market: str | None = None, include_inactive: bool = False):
+async def market_signals(
+    market: str | None = None,
+    include_inactive: bool = False,
+    include_depth_levels: bool = False,
+):
     analytics = getattr(app.state, "analytics", None)
     if analytics is None:
         return {"enabled":False,"signals":[]}
-    return {"enabled":True,"event_count":analytics.event_count,
-            "signals":analytics.snapshot(market=market,include_inactive=include_inactive)}
+    signals = analytics.snapshot(market=market,include_inactive=include_inactive)
+    if not include_depth_levels:
+        signals = _compact_dashboard_signals(signals)
+    return {"enabled":True,"event_count":analytics.event_count,"signals":signals}
 
 
 @app.websocket("/ws/market")
