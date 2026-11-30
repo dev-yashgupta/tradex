@@ -24,12 +24,17 @@ class BinancePublicMarket:
                 continue
             if volume < settings.min_quote_volume_24h or price <= 0:
                 continue
-            # Transparent heuristic ranking, not an AI prediction.
             score = min(volume / 50_000_000, 5) + min(abs(change), 10) * 0.25
-            candidates.append(MarketCandidate(
-                symbol=symbol, last_price=price, change_pct=change,
-                quote_volume=volume, trade_count=count, score=round(score, 3),
-                reasons=["24h quote-volume filter passed", "listed on Binance public Spot ticker"]
-            ))
-        candidates.sort(key=lambda x: x.score, reverse=True)
+            candidates.append(MarketCandidate(symbol=symbol,last_price=price,change_pct=change,
+                quote_volume=volume,trade_count=count,score=round(score,3),
+                reasons=["24h quote-volume filter passed","Binance public Spot ticker"]))
+        candidates.sort(key=lambda x:x.score, reverse=True)
         return candidates[:limit or settings.max_scan_symbols]
+
+    async def last_prices(self) -> dict[str, float]:
+        url = f"{settings.binance_http_base.rstrip('/')}/api/v3/ticker/price"
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get(url)
+            response.raise_for_status()
+            rows = response.json()
+        return {str(row["symbol"]):float(row["price"]) for row in rows if row.get("symbol") and row.get("price")}
