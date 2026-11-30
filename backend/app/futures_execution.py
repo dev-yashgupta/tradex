@@ -81,19 +81,23 @@ async def monitor_futures_paper_positions(
         return []
 
     marks: dict[str, dict] = {}
+    books: dict[str, dict] = {}
     for event in latest_events:
         if event.get("market") == "futures_market" and event.get("kind") == "mark_price":
-            marks[event.get("symbol", "")] = event.get("payload", {})
+            marks[event.get("symbol", "")] = event
+        elif event.get("market") == "futures_public" and event.get("kind") == "book_ticker":
+            books[event.get("symbol", "")] = event
 
     now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     slip = settings.paper_slippage_bps / 10_000
     updates = []
     for position in positions:
-        mark_event = marks.get(position.symbol)
-        if not mark_event:
+        mark_wrapper = marks.get(position.symbol)
+        if not mark_wrapper:
             continue
+        mark_event = mark_wrapper.get("payload", {})
         try:
-            received_at = datetime.fromisoformat(str(mark_event.get("received_at")))
+            received_at = datetime.fromisoformat(str(mark_wrapper.get("received_at")))
             age_seconds = (datetime.now(timezone.utc) - received_at).total_seconds()
         except (TypeError, ValueError):
             continue
@@ -159,7 +163,20 @@ async def monitor_futures_paper_positions(
             continue
 
         exit_side = "sell" if position.side == "long" else "buy"
-        exit_fill = adverse_fill_price(mark, exit_side, settings.paper_slippage_bps)
+        # Mark price triggers stops/liquidation; executable BBO prices the simulated close.
+        # Long closes sell at bid; short closes buy at ask. Fall back to mark only if
+        # the book ticker is missing/stale so the paper monitor can still close a position.
+        book_wrapper = books.get(position.symbol, {})
+        book_payload = book_wrapper.get("payload", {})
+        try:
+            book_received = datetime.fromisoformat(str(book_wrapper.get("received_at")))
+            book_age = (datetime.now(timezone.utc) - book_received).total_seconds()
+        except (TypeError, ValueError):
+            book_age = float("inf")
+        book_price = float(book_payload.get("bid" if position.side == "long" else "ask") or 0)
+        use_book = book_price > 0 and -2 <= book_age <= settings.max_scalp_signal_age_seconds
+        exit_reference = book_price if use_book else mark
+        exit_fill = adverse_fill_price(exit_reference, exit_side, settings.paper_slippage_bps)
         try:
             rules = await get_symbol_rules("futures", position.symbol)
             exit_fill = float(round_price(Decimal(str(exit_fill)), rules, exit_side))
@@ -181,7 +198,8 @@ async def monitor_futures_paper_positions(
         position.exit_reason = exit_reason
         position.closed_at = datetime.now(timezone.utc)
         updates.append({"id": position.id, "symbol": position.symbol, "side": position.side,
-            "reason": exit_reason, "exit_price": exit_fill, "realized_pnl": realized,
+            "reason": exit_reason, "exit_reference": "best_bid_ask" if use_book else "mark_price_fallback",
+            "exit_price": exit_fill, "realized_pnl": realized,
             "funding_cashflow": position.funding_paid, "fees_paid": total_fees})
     if positions:
         await session.commit()
