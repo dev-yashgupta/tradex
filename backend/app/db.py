@@ -166,3 +166,18 @@ class AIAgentTrace(Base):
     error_type = Column(String(100), default="", nullable=False)
     request_id = Column(String(120), nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class PortfolioSnapshot(Base):
+    __tablename__ = "portfolio_snapshots"
+    id = Column(Integer, primary_key=True)
+    equity = Column(Float, nullable=False)
+    available_balance = Column(Float, nullable=False)
+    realized_pnl = Column(Float, nullable=False)
+    unrealized_pnl = Column(Float, nullable=False)
+    exposure_pct = Column(Float, nullable=False)
+    daily_loss_pct = Column(Float, nullable=False)
+    open_positions = Column(Integer, nullable=False)
+    marking_complete = Column(Boolean, nullable=False)
+    warnings_json = Column(Text, default="[]", nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
