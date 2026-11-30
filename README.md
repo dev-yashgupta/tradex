@@ -212,3 +212,8 @@ pytest
 ## Security
 
 Never commit `.env`, API keys, exchange secrets, account identifiers or private data. Market streams are public and require no API key. Agents can only use allow-listed research tools and submit a proposal; only deterministic code may approve a paper order. No LLM has exchange order-placement credentials.
+
+
+## Local setup, dashboard usage and WebSocket troubleshooting
+
+For the complete Windows setup, dashboard feature tour, PowerShell health checks, WebSocket troubleshooting, test commands and safety notes, see [Local Development and Dashboard Guide](docs/LOCAL_DEVELOPMENT_AND_DASHBOARD_GUIDE.md).
