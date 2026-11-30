@@ -84,7 +84,7 @@ The dashboard refreshes REST-backed panels periodically and uses the local `/ws/
 - **Market feed health:** Spot, Futures public book, Futures market stream, and watchlist status. A feed can be connected but stale if no recent events have arrived.
 - **Agent workspace:** inspect agent activity and use **Run agent cycle now** to request a research cycle. Gemini is required for the chief agent; optional specialist agents are skipped when their keys are absent.
 - **Provider usage and traces:** inspect calls, tokens, errors/timeouts, and estimated cost. Cost remains unknown until correct provider token rates are configured.
-- **Scalping watch signals:** inspect deterministic indicator and order-flow evidence. These are research cues, not guaranteed predictions.
+- **Scalping watch signals:** inspect deterministic indicator and order-flow evidence, including depth imbalance and depth age. These are research cues, not guaranteed predictions.
 - **Spot opportunities / Futures research watchlist:** public market snapshots and live best-bid/best-ask data when streams are connected.
 - **Simulated Futures positions:** review paper positions, leverage, mark prices, approximate liquidation estimates, P&L, and funding.
 - **Backtesting lab:** run a historical single-strategy test or compare the supported strategies. Select a symbol, market, interval, and historical date range.
@@ -92,6 +92,23 @@ The dashboard refreshes REST-backed panels periodically and uses the local `/ws/
 - **Recent order flow and agent activity:** inspect the latest streamed aggregate trades and the audit trail.
 
 The application is a research and paper-trading system. It does not place live exchange orders. Futures liquidation and fills are simulator approximations, not exchange guarantees. Do not interpret backtest or paper results as evidence of future returns.
+
+### Depth-aware paper entry requirements
+
+ORBIT's autonomous worker waits for a new fresh signal that also has both sides of the top-20 order book. It does not start an AI cycle from candle/book signals alone when the depth feed is missing or stale.
+
+The entry simulator walks asks for buys and bids for sells. It requires enough displayed quantity to fill the entire proposed size within the configured impact cap; partial liquidity is rejected rather than recorded as a full position. The simulator applies a latency age budget and configured adverse slippage, and checks that depth prices agree with the live best bid/ask.
+
+Defaults (all configurable in `backend/.env`):
+
+```dotenv
+PAPER_EXECUTION_LATENCY_MS=100
+PAPER_MAX_DEPTH_AGE_SECONDS=2
+PAPER_MAX_DEPTH_IMPACT_BPS=8
+```
+
+These are simulation assumptions, not measured network latency or calibrated market impact. If the dashboard stays at **WAITING FOR SIGNAL**, check that the Spot/Futures public feeds are connected and that depth age is current. A no-trade decision remains valid.
+
 
 ## 5. Fix the WebSocket connection error
 
