@@ -120,3 +120,28 @@ def test_paused_autonomous_cycle_returns_before_market_or_ai_calls(monkeypatch):
         finally:
             await engine.dispose()
     asyncio.run(run())
+
+
+def test_kill_switch_blocks_autonomous_cycle_before_exchange_calls(monkeypatch):
+    from app.autonomous import run_autonomous_cycle
+    from app.market import BinancePublicMarket
+
+    async def forbidden_scan(self):
+        raise AssertionError("market scan must not run while kill switch is active")
+    monkeypatch.setattr(BinancePublicMarket,"scan",forbidden_scan)
+
+    async def run():
+        engine=create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sessions=async_sessionmaker(engine,expire_on_commit=False)
+        try:
+            async with sessions() as session:
+                await activate_kill_switch(session,"test kill")
+                result=await run_autonomous_cycle(session,analytics=None)
+                assert result["status"] == "kill_switch_active"
+                assert result["new_entries_allowed"] is False
+                assert result["control"]["monitoring_active"] is True
+        finally:
+            await engine.dispose()
+    asyncio.run(run())
