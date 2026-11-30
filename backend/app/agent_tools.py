@@ -111,15 +111,30 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
         if not candidates:
             return {"error": "No current streaming-derived signal for this symbol."}
         signal = candidates[0]
-        try:
-            last_event = datetime.fromisoformat(str(signal.get("last_event_at")))
-            age_seconds = (datetime.now(timezone.utc) - last_event).total_seconds()
-        except (TypeError, ValueError):
-            age_seconds = float("inf")
-        if age_seconds > settings.max_scalp_signal_age_seconds or age_seconds < -2:
-            return {"error": "Scalping signal is stale or has an invalid timestamp.", "age_seconds": age_seconds}
         if signal.get("signal") != f"{direction}_watch":
             return {"error": f"No {direction} watch signal for this symbol."}
+        features = signal.get("features") or {}
+        if not signal.get("signal_fresh") or not features.get("signal_fresh"):
+            return {"error": "Signal is not currently validated by fresh order-book and candle events."}
+        now = datetime.now(timezone.utc)
+        def age_for(field: str):
+            try:
+                stamp = datetime.fromisoformat(str(signal.get(field)))
+                return (now - stamp).total_seconds()
+            except (TypeError, ValueError):
+                return float("inf")
+        book_age = age_for("last_book_at")
+        candle_age = age_for("last_candle_at")
+        if book_age < -2 or book_age > settings.max_scalp_signal_age_seconds:
+            return {"error": "Order-book quote is stale or timestamp is invalid.", "book_age_seconds": book_age}
+        if candle_age < -2 or candle_age > settings.max_scalp_candle_age_seconds:
+            return {"error": "Closed candle is stale or timestamp is invalid.", "candle_age_seconds": candle_age}
+        spread = features.get("spread_bps")
+        if spread is None or float(spread) > settings.max_scalp_spread_bps:
+            return {"error": "Order-book spread exceeds the configured limit."}
+        score = features.get(f"{direction}_score", 0)
+        if int(score or 0) < settings.min_scalp_signal_score:
+            return {"error": "Signal score is below the configured threshold."}
         return signal
 
     def submit_paper_trade_proposal_tool(symbol: str, side: str, entry_price: float, stop_loss: float,
