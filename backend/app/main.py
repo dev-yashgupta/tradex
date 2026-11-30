@@ -210,7 +210,7 @@ async def paper_portfolio(session: AsyncSession=Depends(get_session)):
     spot_open = [r for r in rows if r.status == "open"]
     futures = await futures_paper_portfolio(session)
     spot_exposure = sum(r.entry_price * r.quantity for r in spot_open)
-    equity = settings.paper_starting_balance + spot_realized + futures["realized_pnl"]
+    equity = settings.paper_starting_balance + spot_realized + futures["realized_pnl"] + futures["unrealized_pnl"] - futures["open_fees_paid"]
     return {"starting_balance":settings.paper_starting_balance,"equity":round(equity,2),
         "available_balance":round(max(0,equity-spot_exposure-futures["margin_used"]),2),
         "realized_pnl":round(spot_realized+futures["realized_pnl"],2),
