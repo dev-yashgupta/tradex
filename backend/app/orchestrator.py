@@ -200,21 +200,24 @@ class OrbitOrchestrator:
                 http_options=types.HttpOptions(timeout=int(settings.ai_provider_timeout_seconds * 1000)),
             )
             tools = build_tools(pending, live_signals)
+            # Automatic function calling is supported on the chat send-message
+            # path. Calling models.generate_content directly with AFC emits a
+            # provider deprecation warning and can bypass the intended chat flow.
+            chat = client.aio.chats.create(
+                model=settings.gemini_model,
+                config=types.GenerateContentConfig(
+                    system_instruction=SYSTEM_INSTRUCTION,
+                    tools=tools,
+                    automatic_function_calling=types.AutomaticFunctionCallingConfig(
+                        maximum_remote_calls=settings.ai_max_tool_calls_per_cycle,
+                    ),
+                    temperature=0.2,
+                    max_output_tokens=settings.ai_orchestrator_max_output_tokens,
+                ),
+            )
             try:
                 response = await asyncio.wait_for(
-                    client.aio.models.generate_content(
-                        model=settings.gemini_model,
-                        contents=bounded_context,
-                        config=types.GenerateContentConfig(
-                            system_instruction=SYSTEM_INSTRUCTION,
-                            tools=tools,
-                            automatic_function_calling=types.AutomaticFunctionCallingConfig(
-                                maximum_remote_calls=settings.ai_max_tool_calls_per_cycle,
-                            ),
-                            temperature=0.2,
-                            max_output_tokens=settings.ai_orchestrator_max_output_tokens,
-                        ),
-                    ),
+                    chat.send_message(bounded_context),
                     timeout=settings.ai_provider_timeout_seconds,
                 )
             finally:
