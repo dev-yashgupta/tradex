@@ -11,6 +11,10 @@ from sqlalchemy.exc import IntegrityError
 from app.db import SystemControl
 
 
+class EntryPermitDenied(RuntimeError):
+    """Raised when an operator pause/kill blocks a new paper position."""
+
+
 CONTROL_ID = 1
 RESET_CONFIRMATION = "RESET ORBIT"
 
