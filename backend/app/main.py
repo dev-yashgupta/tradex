@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from app.config import settings
-from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun, AIAgentTrace
+from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun, AIAgentTrace, AIAgentTrace
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.autonomous import run_autonomous_cycle
 from app.paper import execute_paper, monitor_open_paper_orders
@@ -167,6 +167,83 @@ async def ai_usage_summary(
         item["successes"] += row.status == "ok"
         item["errors"] += row.status == "error"
         item["timeouts"] += row.status == "timeout"
+        item["input_tokens"] += int(row.input_tokens or 0)
+        item["output_tokens"] += int(row.output_tokens or 0)
+        item["total_tokens"] += int(row.total_tokens or 0)
+        item["duration_ms_total"] += int(row.duration_ms or 0)
+        if row.estimated_cost_usd is not None:
+            item["estimated_cost_usd"] += float(row.estimated_cost_usd)
+            item["known_cost_calls"] += 1
+    for item in providers.values():
+        item["estimated_cost_usd"] = round(item["estimated_cost_usd"], 8) if item["known_cost_calls"] else None
+        item["avg_duration_ms"] = round(item["duration_ms_total"] / item["calls"]) if item["calls"] else 0
+        item.pop("duration_ms_total", None)
+    totals = {
+        "calls": sum(x["calls"] for x in providers.values()),
+        "successes": sum(x["successes"] for x in providers.values()),
+        "errors": sum(x["errors"] for x in providers.values()),
+        "timeouts": sum(x["timeouts"] for x in providers.values()),
+        "input_tokens": sum(x["input_tokens"] for x in providers.values()),
+        "output_tokens": sum(x["output_tokens"] for x in providers.values()),
+        "total_tokens": sum(x["total_tokens"] for x in providers.values()),
+    }
+    known_costs = [x["estimated_cost_usd"] for x in providers.values() if x["estimated_cost_usd"] is not None]
+    totals["estimated_cost_usd"] = round(sum(known_costs), 8) if known_costs else None
+    return {
+        "window_calls": limit, "returned_calls": totals["calls"],
+        "max_agent_calls_per_cycle": settings.ai_max_agent_calls_per_cycle,
+        "provider_timeout_seconds": settings.ai_provider_timeout_seconds,
+        "cycle_timeout_seconds": settings.ai_cycle_timeout_seconds,
+        "max_concurrent_calls": settings.ai_max_concurrent_calls,
+        "cost_estimate_configured": bool(known_costs),
+        "note": "USD is estimated only when per-million-token rates are configured in backend/.env; otherwise cost is null.",
+        "totals": totals, "providers": providers,
+    }
+
+
+
+
+@app.get("/api/ai/traces")
+async def ai_agent_traces(
+    limit: int = 50,
+    cycle_id: str | None = None,
+    session: AsyncSession = Depends(get_session),
+):
+    limit = max(1, min(limit, 250))
+    statement = select(AIAgentTrace).order_by(desc(AIAgentTrace.id)).limit(limit)
+    if cycle_id:
+        statement = select(AIAgentTrace).where(
+            AIAgentTrace.cycle_id == cycle_id
+        ).order_by(desc(AIAgentTrace.id)).limit(limit)
+    rows = (await session.execute(statement)).scalars().all()
+    return [{
+        "id": row.id, "cycle_id": row.cycle_id, "agent": row.agent,
+        "provider": row.provider, "model": row.model, "status": row.status,
+        "prompt_chars": row.prompt_chars, "duration_ms": row.duration_ms,
+        "input_tokens": row.input_tokens, "output_tokens": row.output_tokens,
+        "total_tokens": row.total_tokens, "estimated_cost_usd": row.estimated_cost_usd,
+        "summary": row.summary, "error_type": row.error_type,
+        "created_at": row.created_at,
+    } for row in rows]
+
+
+@app.get("/api/ai/usage")
+async def ai_usage_summary(limit: int = 100, session: AsyncSession = Depends(get_session)):
+    limit = max(1, min(limit, 1000))
+    rows = (await session.execute(
+        select(AIAgentTrace).order_by(desc(AIAgentTrace.id)).limit(limit)
+    )).scalars().all()
+    providers = {}
+    for row in rows:
+        item = providers.setdefault(row.provider, {
+            "calls": 0, "successes": 0, "errors": 0, "timeouts": 0,
+            "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+            "estimated_cost_usd": 0.0, "known_cost_calls": 0, "duration_ms_total": 0,
+        })
+        item["calls"] += 1
+        item["successes"] += int(row.status == "ok")
+        item["errors"] += int(row.status == "error")
+        item["timeouts"] += int(row.status == "timeout")
         item["input_tokens"] += int(row.input_tokens or 0)
         item["output_tokens"] += int(row.output_tokens or 0)
         item["total_tokens"] += int(row.total_tokens or 0)
