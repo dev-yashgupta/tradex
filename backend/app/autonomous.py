@@ -11,6 +11,7 @@ from app.schemas import TradeProposal
 from app.risk import validate_proposal
 from app.paper import execute_paper
 from app.execution import adverse_fill_price
+from app.exchange_rules import get_symbol_rules, normalize_paper_order
 from app.futures_execution import validate_and_size_futures, open_futures_paper_position
 
 
@@ -139,7 +140,29 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
             simulated_fill = adverse_fill_price(
                 current_price, proposal.side, settings.paper_slippage_bps,
             )
-            proposal = proposal.model_copy(update={"entry_price": simulated_fill})
+            symbol_rules = await get_symbol_rules(proposal.market, proposal.symbol)
+            normalized = normalize_paper_order(
+                symbol_rules, side=proposal.side, entry_price=simulated_fill,
+                quantity=proposal.quantity, stop_loss=proposal.stop_loss,
+                take_profit=proposal.take_profit,
+            )
+            proposal = proposal.model_copy(update={
+                "entry_price": float(normalized.entry_price),
+                "quantity": float(normalized.quantity),
+                "stop_loss": float(normalized.stop_loss),
+                "take_profit": float(normalized.take_profit),
+            })
+            result["normalized_order"] = {
+                "quantity": str(normalized.quantity),
+                "entry_price": str(normalized.entry_price),
+                "stop_loss": str(normalized.stop_loss),
+                "take_profit": str(normalized.take_profit),
+                "notional": str(normalized.notional),
+                "quantity_filter": symbol_rules.quantity_filter,
+                "tick_size": str(symbol_rules.tick_size),
+                "step_size": str(symbol_rules.step_size),
+                "minimum_notional": str(symbol_rules.min_notional),
+            }
             if proposal.market == "futures":
                 direction = "long" if proposal.side == "buy" else "short"
                 risk = validate_and_size_futures(
