@@ -210,7 +210,7 @@ class OrbitOrchestrator:
                             max_output_tokens=settings.ai_orchestrator_max_output_tokens,
                         ),
                     ),
-                    timeout=settings.ai_cycle_timeout_seconds,
+                    timeout=settings.ai_provider_timeout_seconds,
                 )
             finally:
                 close = getattr(client.aio, "aclose", None)
