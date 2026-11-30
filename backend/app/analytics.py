@@ -63,12 +63,15 @@ class MarketAnalytics:
         market, symbol, kind = event.get("market"), event.get("symbol"), event.get("kind")
         if not market or not symbol:
             return
-        key = f"{market}:{symbol}"
+        # Binance routes Futures bookTicker on /public and candles/trades/markPrice on /market.
+        # Merge both routes into one analytics state per futures symbol.
+        state_market = "futures_market" if market in {"futures_public", "futures_market"} else market
+        key = f"{state_market}:{symbol}"
         if key not in self.states:
             if len(self.states) >= self.max_symbols:
                 oldest = min(self.states, key=lambda k: self.states[k].get("last_event_epoch", 0))
                 del self.states[oldest]
-            self.states[key] = {"market": market, "symbol": symbol, "candles": deque(maxlen=self.candle_history),
+            self.states[key] = {"market": state_market, "symbol": symbol, "candles": deque(maxlen=self.candle_history),
                 "trades": deque(maxlen=self.trade_history), "book": None, "mark": None,
                 "last_price": None, "last_event_epoch": 0, "signal": "insufficient_data"}
         state = self.states[key]
