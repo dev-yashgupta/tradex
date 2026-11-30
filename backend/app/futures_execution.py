@@ -43,8 +43,8 @@ async def open_futures_paper_position(session: AsyncSession, proposal: dict, ris
     if not risk.approved:
         raise ValueError("Futures paper risk rejected: " + "; ".join(risk.reasons))
     side = "long" if proposal["side"] == "buy" else "short"
-    slip = settings.paper_slippage_bps / 10_000
-    entry = float(proposal["entry_price"]) * (1 + slip if side == "long" else 1 - slip)
+    # Proposal entry is already the independently validated adverse simulated fill.
+    entry = float(proposal["entry_price"])
     notional = entry * float(proposal["quantity"])
     margin = notional / int(proposal["leverage"])
     opening_fee = notional * settings.paper_futures_fee_rate
