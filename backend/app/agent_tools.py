@@ -119,7 +119,10 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
         now = datetime.now(timezone.utc)
         def age_for(field: str):
             try:
-                stamp = datetime.fromisoformat(str(signal.get(field)))
+                # Analytics snapshots keep timestamps in features; accept the outer
+                # fields too for compatibility with persisted/replayed signal objects.
+                stamp_value = signal.get(field) or features.get(field)
+                stamp = datetime.fromisoformat(str(stamp_value))
                 return (now - stamp).total_seconds()
             except (TypeError, ValueError):
                 return float("inf")
