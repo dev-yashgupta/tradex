@@ -15,13 +15,13 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 | Stage | Scope | Status |
 |---|---|---|
 | 0 | Repository audit, architecture, safety boundaries and reproducible CI | Complete; ongoing maintenance |
-| 1 | Core hardening: configuration validation, provider health, feed freshness, position sizing, portfolio ledger and DB migrations | In progress |
+| 1 | Core hardening: configuration validation, provider health, feed freshness, position sizing, portfolio ledger and DB migrations | In progress; several risk/accounting controls implemented |
 | 2 | Binance market data: REST, routed WebSockets, candle warm-up, normalized market events | Implemented; live integration still needs local verification |
 | 3 | Agent runtime: specialist roles, tool allow-list, task/event trace, memory, budgets and failure handling | Partial; improve state machine and tests |
 | 4 | Strategy research: indicator signals, paper execution, historical backtests and report persistence | Partial; execution assumptions need stronger validation |
 | 5 | Walk-forward validation and bounded parameter research with untouched test windows | Implemented; CI verified; historical run validation pending |
-| 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | In progress |
-| 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | Pending |
+| 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | In progress; filters and BBO fills implemented, depth/latency pending |
+| 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; persistent pause/kill controls implemented, forward-test/reconciliation pending |
 | 8 | Integration/end-to-end tests, security review, local packaging and operator guide | Pending |
 
 ## Completion rules
@@ -38,7 +38,9 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 - Walk-forward expanding-window research API, parameter-grid cap, SQLite report persistence, agent-memory summaries and dashboard controls are implemented.
 - Regression tests cover training-only parameter selection, unseen-window trade-start gating, fold continuity and API route ordering.
 - CI run `46388216273` passed both backend tests and frontend production build for the walk-forward/dashboard/route-order implementation.
-- Risk hardening requires independently fresh book and closed-candle data, re-fetches market prices before paper execution, applies entry slippage once before risk sizing, blocks manual paper proposal bypass, and enforces the daily-loss circuit breaker on Futures.
+- Risk hardening requires independently fresh book and closed-candle data; Futures signals also require a fresh mark. Entries use live best ask/bid, re-fetch prices before paper execution, apply adverse slippage once before risk sizing, normalize to Binance symbol filters, and block manual proposal bypass. Spot/Futures paper exits prefer executable BBO while mark/last price triggers exits.
+- SQLite-persisted operator pause/resume and a latched kill switch block new autonomous entries while leaving market data and open-position monitors running. Reset is explicit and does not auto-resume.
+- Latest CI run `46390270328` passed backend tests and frontend production build, including control-state transitions, pause/kill short-circuit behavior and registered API route tests.
 
 ## Current implementation notes
 
