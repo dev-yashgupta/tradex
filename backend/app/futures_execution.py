@@ -1,0 +1,161 @@
+"""Persistence and mark-price monitoring for isolated Futures paper positions.
+
+All liquidation figures use a single configured MMR and omit Binance's tier-specific
+maintenance amount, clearing fees and account-specific margin settings. This is
+a research simulator only, not an exchange liquidation calculator.
+"""
+from datetime import datetime, timezone
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.db import FuturesPaperPosition
+from app.futures_paper import (
+    FuturesRisk, estimate_isolated_liquidation_price, unrealized_pnl,
+    funding_payment, liquidation_triggered, validate_futures_paper_proposal,
+)
+
+
+def validate_and_size_futures(
+    *, side: str, entry_price: float, stop_loss: float, take_profit: float,
+    quantity: float, leverage: int, available_balance: float,
+    open_positions: int, current_exposure: float, equity: float, confidence: float,
+) -> FuturesRisk:
+    return validate_futures_paper_proposal(
+        side=side, entry_price=entry_price, stop_loss=stop_loss, take_profit=take_profit,
+        quantity=quantity, leverage=leverage, available_balance=available_balance,
+        open_positions=open_positions, current_exposure=current_exposure, equity=equity,
+        confidence=confidence, fee_rate=settings.paper_futures_fee_rate,
+        max_risk_pct=settings.max_position_risk_pct,
+        max_exposure_pct=settings.max_portfolio_exposure_pct,
+        max_positions=settings.max_open_positions, min_rr=settings.min_risk_reward,
+        min_confidence=settings.min_agent_confidence,
+        maintenance_margin_rate=settings.paper_futures_maintenance_margin_rate,
+        max_leverage=settings.paper_futures_max_leverage,
+    )
+
+
+async def open_futures_paper_position(session: AsyncSession, proposal: dict, risk: FuturesRisk) -> FuturesPaperPosition:
+    if not risk.approved:
+        raise ValueError("Futures paper risk rejected: " + "; ".join(risk.reasons))
+    side = "long" if proposal["side"] == "buy" else "short"
+    slip = settings.paper_slippage_bps / 10_000
+    entry = float(proposal["entry_price"]) * (1 + slip if side == "long" else 1 - slip)
+    notional = entry * float(proposal["quantity"])
+    margin = notional / int(proposal["leverage"])
+    opening_fee = notional * settings.paper_futures_fee_rate
+    # Recalculate liquidation from simulated fill. Constant MMR is explicitly an approximation.
+    liq = estimate_isolated_liquidation_price(
+        side, entry, float(proposal["quantity"]), margin,
+        settings.paper_futures_maintenance_margin_rate,
+    )
+    position = FuturesPaperPosition(
+        symbol=proposal["symbol"], side=side, quantity=float(proposal["quantity"]),
+        leverage=int(proposal["leverage"]), entry_price=entry, mark_price=entry,
+        stop_loss=float(proposal["stop_loss"]), take_profit=float(proposal["take_profit"]),
+        initial_margin=margin, maintenance_margin_rate=settings.paper_futures_maintenance_margin_rate,
+        estimated_liquidation_price=liq, unrealized_pnl=0.0, fees_paid=opening_fee,
+        funding_paid=0.0, funding_rate=0.0, status="open",
+    )
+    session.add(position)
+    await session.commit()
+    await session.refresh(position)
+    return position
+
+
+async def monitor_futures_paper_positions(
+    session: AsyncSession, latest_events: list[dict],
+) -> list[dict]:
+    positions = (await session.execute(
+        select(FuturesPaperPosition).where(FuturesPaperPosition.status == "open")
+    )).scalars().all()
+    if not positions:
+        return []
+
+    marks: dict[str, dict] = {}
+    for event in latest_events:
+        if event.get("market") == "futures_market" and event.get("kind") == "mark_price":
+            marks[event.get("symbol", "")] = event.get("payload", {})
+
+    now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    slip = settings.paper_slippage_bps / 10_000
+    updates = []
+    for position in positions:
+        mark_event = marks.get(position.symbol)
+        if not mark_event:
+            continue
+        mark = float(mark_event.get("mark_price") or 0)
+        if mark <= 0:
+            continue
+        position.mark_price = mark
+        position.funding_rate = float(mark_event.get("funding_rate") or 0)
+        next_funding = mark_event.get("next_funding_time")
+        if next_funding is not None:
+            position.next_funding_time = int(next_funding)
+
+        # Apply each observed funding timestamp at most once.
+        if (position.next_funding_time and now_ms >= position.next_funding_time
+                and (position.last_funding_time or 0) < position.next_funding_time):
+            cashflow = funding_payment(position.side, mark, position.quantity, position.funding_rate)
+            position.funding_paid += cashflow  # signed: positive is a credit, negative is a debit
+            position.last_funding_time = position.next_funding_time
+            effective_margin = max(0.0, position.initial_margin + position.funding_paid)
+            position.estimated_liquidation_price = estimate_isolated_liquidation_price(
+                position.side, position.entry_price, position.quantity, max(effective_margin, 1e-9),
+                position.maintenance_margin_rate,
+            )
+
+        upnl = unrealized_pnl(position.side, position.entry_price, mark, position.quantity)
+        position.unrealized_pnl = upnl
+        exit_reason = None
+        if liquidation_triggered(position.side, mark, position.estimated_liquidation_price):
+            exit_reason = "estimated_liquidation"
+        elif position.side == "long" and mark <= position.stop_loss:
+            exit_reason = "stop_loss"
+        elif position.side == "long" and mark >= position.take_profit:
+            exit_reason = "take_profit"
+        elif position.side == "short" and mark >= position.stop_loss:
+            exit_reason = "stop_loss"
+        elif position.side == "short" and mark <= position.take_profit:
+            exit_reason = "take_profit"
+
+        if not exit_reason:
+            continue
+
+        exit_fill = mark * (1 - slip if position.side == "long" else 1 + slip)
+        raw_pnl = unrealized_pnl(position.side, position.entry_price, exit_fill, position.quantity)
+        closing_fee = exit_fill * position.quantity * settings.paper_futures_fee_rate
+        total_fees = position.fees_paid + closing_fee
+        liquidation_fee = exit_fill * position.quantity * settings.paper_futures_liquidation_fee_rate if exit_reason == "estimated_liquidation" else 0.0
+        realized = raw_pnl + position.funding_paid - total_fees - liquidation_fee
+        if exit_reason == "estimated_liquidation":
+            realized = max(realized, -position.initial_margin)
+        position.exit_price = exit_fill
+        position.fees_paid = total_fees
+        position.realized_pnl = realized
+        position.unrealized_pnl = 0.0
+        position.status = "liquidated_estimate" if exit_reason == "estimated_liquidation" else "closed"
+        position.exit_reason = exit_reason
+        position.closed_at = datetime.now(timezone.utc)
+        updates.append({"id": position.id, "symbol": position.symbol, "side": position.side,
+            "reason": exit_reason, "exit_price": exit_fill, "realized_pnl": realized,
+            "funding_cashflow": position.funding_paid, "fees_paid": total_fees})
+    if positions:
+        await session.commit()
+    return updates
+
+
+async def futures_paper_portfolio(session: AsyncSession) -> dict:
+    positions = (await session.execute(select(FuturesPaperPosition))).scalars().all()
+    closed = [p for p in positions if p.status != "open"]
+    opened = [p for p in positions if p.status == "open"]
+    realized = sum(float(p.realized_pnl or 0) for p in closed)
+    unrealized = sum(float(p.unrealized_pnl or 0) + float(p.funding_paid or 0) for p in opened)
+    margin_used = sum(float(p.initial_margin) for p in opened)
+    notional = sum(float(p.entry_price * p.quantity) for p in opened)
+    return {"positions": len(positions), "open_positions": len(opened), "closed_positions": len(closed),
+        "realized_pnl": round(realized, 4), "unrealized_pnl": round(unrealized, 4),
+        "margin_used": round(margin_used, 4), "open_notional": round(notional, 4),
+        "fees_paid": round(sum(float(p.fees_paid or 0) for p in positions), 4),
+        "funding_cashflow": round(sum(float(p.funding_paid or 0) for p in positions), 4),
+        "mode": "isolated_futures_paper_approximation"}
