@@ -1,11 +1,13 @@
 import asyncio
+import json
+import time
 from contextlib import asynccontextmanager, suppress
 from fastapi import FastAPI, Depends, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from app.config import settings
-from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition
+from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.autonomous import run_autonomous_cycle
 from app.paper import execute_paper, monitor_open_paper_orders
@@ -14,6 +16,8 @@ from app.schemas import TradeProposal
 from app.risk import validate_proposal
 from app.streaming import MarketDataSupervisor
 from app.analytics import MarketAnalytics
+from app.backtesting import fetch_klines, fetch_funding_history, run_backtest
+from app.schemas import BacktestRequest, BacktestCompareRequest
 
 
 async def autonomous_worker(analytics: MarketAnalytics):
@@ -228,6 +232,134 @@ async def paper_proposal(proposal: TradeProposal,session: AsyncSession=Depends(g
         return {"approved":False,"reasons":decision.reasons,"max_notional":decision.max_notional}
     order = await execute_paper(session,proposal,decision)
     return {"approved":True,"simulated":True,"order_id":order.id,"max_notional":decision.max_notional}
+
+
+
+
+BACKTEST_INTERVAL_MS = {
+    "1m": 60_000, "3m": 180_000, "5m": 300_000, "15m": 900_000,
+    "30m": 1_800_000, "1h": 3_600_000, "2h": 7_200_000, "4h": 14_400_000,
+}
+
+
+async def _execute_backtest(request: BacktestRequest, strategy: str, session: AsyncSession) -> dict:
+    if not request.symbol.endswith("USDT"):
+        raise HTTPException(422, "Only USDT pairs are supported in this backtest milestone.")
+    if request.end_time_ms <= request.start_time_ms:
+        raise HTTPException(422, "end_time_ms must be later than start_time_ms.")
+    now_ms = int(time.time() * 1000)
+    if request.end_time_ms > now_ms:
+        raise HTTPException(422, "Backtest end time must be in the past.")
+    max_window = BACKTEST_INTERVAL_MS[request.interval] * 20_000
+    if request.end_time_ms - request.start_time_ms > max_window:
+        raise HTTPException(422, f"Selected interval is limited to 20,000 candles ({request.interval}).")
+    if request.market == "spot" and request.leverage != 1:
+        raise HTTPException(422, "Spot backtests must use 1x leverage.")
+
+    try:
+        candles = await fetch_klines(
+            request.market, request.symbol, request.interval,
+            request.start_time_ms, request.end_time_ms, max_candles=20_000,
+        )
+        # Exclude any still-forming candle to avoid intrabar lookahead.
+        candles = [c for c in candles if int(c["close_time"]) < now_ms]
+        if len(candles) < 30:
+            raise HTTPException(422, f"Only {len(candles)} closed candles returned; at least 30 are required.")
+        funding = []
+        funding_cap_warning = None
+        if request.market == "futures":
+            funding = await fetch_funding_history(
+                request.symbol, request.start_time_ms, request.end_time_ms, max_records=2_000,
+            )
+            if len(funding) >= 2_000:
+                funding_cap_warning = "Funding history reached the 2,000-record research cap; the full period may not be covered."
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(502, f"Historical market data request failed: {type(exc).__name__}")
+
+    split_index = max(23, min(len(candles) - 1, int(len(candles) * request.train_fraction)))
+    split_timestamp = int(candles[split_index]["open_time"])
+    fee = request.fee_rate
+    if fee is None:
+        fee = settings.paper_fee_rate if request.market == "spot" else settings.paper_futures_fee_rate
+
+    try:
+        result = await asyncio.to_thread(
+            run_backtest, candles,
+            market=request.market, strategy=strategy, symbol=request.symbol,
+            interval=request.interval, starting_balance=request.starting_balance,
+            fee_rate=fee, slippage_bps=request.slippage_bps,
+            risk_per_trade_pct=request.risk_per_trade_pct,
+            max_exposure_pct=request.max_exposure_pct, stop_pct=request.stop_pct,
+            take_profit_rr=request.take_profit_rr, leverage=request.leverage,
+            funding_records=funding, split_timestamp_ms=split_timestamp,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+    result["funding_record_count"] = len(funding)
+    result["funding_history_warning"] = funding_cap_warning
+    result["data_source"] = "Binance public REST klines and (Futures only) funding history"
+    result["data_is_live"] = False
+    result["backtest_notice"] = "Historical simulation only; does not predict future returns."
+    record = BacktestRun(
+        symbol=request.symbol, market=request.market, strategy=strategy, interval=request.interval,
+        status="completed", request_json=json.dumps(request.model_dump()),
+        result_json=json.dumps(result),
+    )
+    session.add(record)
+    await session.commit()
+    await session.refresh(record)
+    return {"backtest_id": record.id, **result}
+
+
+@app.post("/api/backtests/run")
+async def create_backtest(request: BacktestRequest, session: AsyncSession = Depends(get_session)):
+    return await _execute_backtest(request, request.strategy, session)
+
+
+@app.post("/api/backtests/compare")
+async def compare_backtests(request: BacktestCompareRequest, session: AsyncSession = Depends(get_session)):
+    results = []
+    for strategy in dict.fromkeys(request.strategies):
+        results.append(await _execute_backtest(request, strategy, session))
+    comparison = [{
+        "backtest_id": item["backtest_id"], "strategy": item["strategy"],
+        "total_trades": item["metrics"]["total_trades"],
+        "win_rate_pct": item["metrics"]["win_rate_pct"],
+        "profit_factor": item["metrics"]["profit_factor"],
+        "net_profit": item["metrics"]["net_profit"],
+        "return_pct": item["metrics"]["return_pct"],
+        "max_drawdown_pct": item["metrics"]["max_drawdown_pct"],
+        "out_of_sample": item["out_of_sample_metrics"],
+    } for item in results]
+    # Do not declare a "best" strategy automatically: users should inspect sample size and OOS metrics.
+    return {"comparison": comparison, "reports": results,
+            "ranking_note": "Compare out-of-sample results, sample size, drawdown and costs; no strategy is selected automatically."}
+
+
+@app.get("/api/backtests/recent")
+async def recent_backtests(limit: int = 20, session: AsyncSession = Depends(get_session)):
+    limit = max(1, min(limit, 100))
+    rows = (await session.execute(
+        select(BacktestRun).order_by(desc(BacktestRun.id)).limit(limit)
+    )).scalars().all()
+    return [{
+        "id": row.id, "symbol": row.symbol, "market": row.market, "strategy": row.strategy,
+        "interval": row.interval, "status": row.status, "created_at": row.created_at,
+        "metrics": json.loads(row.result_json).get("metrics", {}),
+        "out_of_sample_metrics": json.loads(row.result_json).get("out_of_sample_metrics"),
+    } for row in rows]
+
+
+@app.get("/api/backtests/{backtest_id}")
+async def get_backtest(backtest_id: int, session: AsyncSession = Depends(get_session)):
+    row = await session.get(BacktestRun, backtest_id)
+    if row is None:
+        raise HTTPException(404, "Backtest report not found.")
+    return {"id": row.id, "created_at": row.created_at,
+        "request": json.loads(row.request_json), "result": json.loads(row.result_json)}
 
 
 @app.get("/")
