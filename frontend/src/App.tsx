@@ -9,7 +9,7 @@ type AgentRun={id:number;agent:string;status:string;summary:string;created_at:st
 type Quote={bid:number;ask:number;spread_bps:number|null;book_imbalance:number};
 export default function App(){
  const [health,setHealth]=useState<any>(null),[market,setMarket]=useState<Candidate[]>([]),[futures,setFutures]=useState<FuturesCandidate[]>([]),[runs,setRuns]=useState<AgentRun[]>([]),[portfolio,setPortfolio]=useState<any>(null),[signals,setSignals]=useState<any[]>([]),[futurePositions,setFuturePositions]=useState<any[]>([]),[backtestHistory,setBacktestHistory]=useState<any[]>([]),[btReport,setBtReport]=useState<any>(null),[btBusy,setBtBusy]=useState(false),[btError,setBtError]=useState(""),[btSymbol,setBtSymbol]=useState("BTCUSDT"),[btMarket,setBtMarket]=useState("spot"),[btInterval,setBtInterval]=useState("1m"),[btStrategy,setBtStrategy]=useState("sma_cross"),[btLeverage,setBtLeverage]=useState("1"),[btStart,setBtStart]=useState(()=>localDateInput(new Date(Date.now()-7*86400000))),[btEnd,setBtEnd]=useState(()=>localDateInput(new Date())),[wfHistory,setWfHistory]=useState<any[]>([]),[wfReport,setWfReport]=useState<any>(null),[wfBusy,setWfBusy]=useState(false),[wfError,setWfError]=useState(""),[control,setControl]=useState<any>(null),[controlBusy,setControlBusy]=useState(false),[killArmed,setKillArmed]=useState(false),[resetArmed,setResetArmed]=useState(false),[controlError,setControlError]=useState(""),[aiUsage,setAiUsage]=useState<any>(null),[aiTraces,setAiTraces]=useState<any[]>([]),[portfolioHistory,setPortfolioHistory]=useState<any>(null),[busy,setBusy]=useState(false),[error,setError]=useState("");
- const [wsState,setWsState]=useState("CONNECTING"),[feeds,setFeeds]=useState<Record<string,any>>({}),[spotQuotes,setSpotQuotes]=useState<Record<string,Quote>>({}),[futureQuotes,setFutureQuotes]=useState<Record<string,Quote>>({}),[lastTrades,setLastTrades]=useState<Record<string,any>>({});
+ const [wsState,setWsState]=useState("CONNECTING"),[wsError,setWsError]=useState(""),[feeds,setFeeds]=useState<Record<string,any>>({}),[spotQuotes,setSpotQuotes]=useState<Record<string,Quote>>({}),[futureQuotes,setFutureQuotes]=useState<Record<string,Quote>>({}),[lastTrades,setLastTrades]=useState<Record<string,any>>({});
  async function refresh(){try{const [h,m,r,p,f,s,fp,bh,wh,ctl,usage,traces,ph]=await Promise.all([apiFetch("/api/health"),apiFetch("/api/market/scan"),apiFetch("/api/agents/runs"),apiFetch("/api/paper/portfolio"),apiFetch("/api/market/futures/scan").then(x=>x.ok?x.json():{items:[]}).catch(()=>({items:[]})),apiFetch("/api/market/signals").then(x=>x.ok?x.json():{signals:[]}).catch(()=>({signals:[]})),apiFetch("/api/paper/futures/positions").then(x=>x.ok?x.json():[]).catch(()=>[]),apiFetch("/api/backtests/recent?limit=10").then(x=>x.ok?x.json():[]).catch(()=>[]),apiFetch("/api/backtests/walk-forward/recent?limit=10").then(x=>x.ok?x.json():[]).catch(()=>[]),apiFetch("/api/system/control").then(x=>x.ok?x.json():null).catch(()=>null),apiFetch("/api/ai/usage?limit=100").then(x=>x.ok?x.json():null).catch(()=>null),apiFetch("/api/ai/traces?limit=25").then(x=>x.ok?x.json():[]).catch(()=>[]),apiFetch("/api/paper/portfolio/history?limit=1440").then(x=>x.ok?x.json():null).catch(()=>null)]);if(!h.ok||!m.ok||!r.ok||!p.ok)throw Error();setHealth(await h.json());setMarket((await m.json()).items);setRuns(await r.json());setPortfolio(await p.json());setFutures(f.items??[]);setSignals(s.signals??[]);setFuturePositions(fp??[]);setBacktestHistory(bh??[]);setWfHistory(wh??[]);setControl(ctl);setAiUsage(usage);setAiTraces(traces??[]);setPortfolioHistory(ph);setError("")}catch(e:any){setError(e?.message??"Backend unavailable. Start FastAPI on port 8000.")}}
 
  async function runBacktest(compare:boolean){
@@ -51,12 +51,47 @@ export default function App(){
  }
  async function investigate(){setBusy(true);try{const r=await apiFetch("/api/agents/run-cycle",{method:"POST"});if(!r.ok)throw Error();await refresh()}catch{setError("Agent run failed. Check backend logs and configured API keys.")}finally{setBusy(false)}}
  useEffect(()=>{
-  let socket:WebSocket|undefined,retry=1000,stopped=false,timer:number|undefined;
-  function connect(){if(stopped)return;socket=new WebSocket(WS);socket.onopen=()=>{setWsState("CONNECTED");retry=1000};
-   socket.onmessage=(message)=>{try{const event=JSON.parse(message.data);if(event.type==="initial_snapshot"){const next:Record<string,any>={};(event.feeds??[]).forEach((f:any)=>next[f.feed]=f);setFeeds(next);(event.latest??[]).forEach((e:any)=>applyEvent(e))}else if(event.type==="feed_status"){setFeeds((prev)=>({...prev,[event.feed]:event}))}else if(event.type==="market_event"){applyEvent(event)}}catch{/* skip malformed event */}};
-   socket.onclose=()=>{setWsState("RECONNECTING");if(!stopped){timer=window.setTimeout(connect,retry);retry=Math.min(30000,retry*2)}};socket.onerror=()=>socket?.close()}
-  function applyEvent(event:any){if(event.type!=="market_event")return;const payload=event.payload??{};if(event.kind==="book_ticker"){const quote={bid:Number(payload.bid),ask:Number(payload.ask),spread_bps:payload.spread_bps==null?null:Number(payload.spread_bps),book_imbalance:Number(payload.book_imbalance??0)};if(event.market==="spot")setSpotQuotes(prev=>({...prev,[event.symbol]:quote}));else if(event.market==="futures_public")setFutureQuotes(prev=>({...prev,[event.symbol]:quote}))}else if(event.kind==="agg_trade"){setLastTrades(prev=>({...prev,[event.market+":"+event.symbol]:payload}))}}
-  connect();return()=>{stopped=true;if(timer)window.clearTimeout(timer);socket?.close()}
+  let socket:WebSocket|undefined,retry=1000,stopped=false,timer:number|undefined,disabledByServer=false;
+  function scheduleReconnect(message:string){
+   if(stopped||disabledByServer)return;
+   setWsState("RECONNECTING");setWsError(message);
+   if(timer)window.clearTimeout(timer);
+   timer=window.setTimeout(connect,retry);retry=Math.min(30000,retry*2);
+  }
+  function connect(){
+   if(stopped||disabledByServer)return;
+   setWsState(retry===1000?"CONNECTING":"RECONNECTING");
+   try{socket=new WebSocket(WS)}catch(error){scheduleReconnect("Could not create the market WebSocket. Check the dashboard URL and Vite server.");return}
+   socket.onopen=()=>{setWsState("CONNECTED");setWsError("");retry=1000};
+   socket.onmessage=(message)=>{
+    try{
+     const event=JSON.parse(message.data);
+     if(event.type==="initial_snapshot"){
+      const next:Record<string,any>={};(event.feeds??[]).forEach((f:any)=>next[f.feed]=f);setFeeds(next);(event.latest??[]).forEach((e:any)=>applyEvent(e));
+     }else if(event.type==="feed_status"){
+      setFeeds((prev)=>({...prev,[event.feed]:event}));
+      if(event.state==="disabled"){disabledByServer=true;setWsState("DISABLED");setWsError("Market streaming is disabled by the backend. Set MARKET_STREAMING_ENABLED=true in backend/.env and restart FastAPI.");}
+     }else if(event.type==="market_event"){applyEvent(event)}
+    }catch{/* Ignore malformed or non-JSON frames. */}
+   };
+   socket.onerror=()=>{setWsError("WebSocket handshake failed. Check that FastAPI is running on 127.0.0.1:8000 and that the Vite /ws proxy is active.");};
+   socket.onclose=(event)=>{
+    if(stopped||disabledByServer)return;
+    const detail=event.reason?event.reason:(event.code&&event.code!==1000?("close code "+event.code):"connection closed before the feed was ready");
+    scheduleReconnect("Market WebSocket disconnected ("+detail+"). Retrying automatically; verify the backend terminal and /api/health.");
+   };
+  }
+  function applyEvent(event:any){
+   if(event.type!=="market_event")return;
+   const payload=event.payload??{};
+   if(event.kind==="book_ticker"){
+    const quote={bid:Number(payload.bid),ask:Number(payload.ask),spread_bps:payload.spread_bps==null?null:Number(payload.spread_bps),book_imbalance:Number(payload.book_imbalance??0)};
+    if(event.market==="spot")setSpotQuotes(prev=>({...prev,[event.symbol]:quote}));
+    else if(event.market==="futures_public")setFutureQuotes(prev=>({...prev,[event.symbol]:quote}));
+   }else if(event.kind==="agg_trade"){setLastTrades(prev=>({...prev,[event.market+":"+event.symbol]:payload}))}
+  }
+  connect();
+  return()=>{stopped=true;if(timer)window.clearTimeout(timer);socket?.close(1000,"Dashboard unmounted")};
  },[]);
  useEffect(()=>{refresh();const t=setInterval(refresh,10000);return()=>clearInterval(t)},[]);
  const feedKeys=["spot","futures_public","futures_market","watchlist"];
@@ -91,6 +126,7 @@ export default function App(){
   {controlError&&<div className="controlerror">{controlError}</div>}
  </div>
  <div className="banner"><span>● FULL AUTONOMY: PAPER TRADING</span><b>LIVE ORDERS DISABLED</b></div><div className="metrics"><Metric icon={<Wifi/>} label="Backend" value={health?.status??"—"} sub={health?.workers_running+" background workers"}/><Metric icon={<Radio/>} label="Market WebSocket" value={wsState} sub="Binance public feeds"/><Metric icon={<BrainCircuit/>} label="Live signals" value={String(signals.length)} sub="Fresh streaming watch signals"/><Metric icon={<Wallet/>} label="Paper equity" value={portfolio?(portfolio.marking_complete===false?"Mark pending":"$"+portfolio.equity.toLocaleString()):"—"} sub={portfolio?.open_positions+" simulated positions"}/></div>
+ {wsError&&<div className="alert" role="status">{wsError} If it persists, open <a href="http://127.0.0.1:8000/api/health" target="_blank" rel="noreferrer">backend health</a> and <a href="http://127.0.0.1:8000/api/market/stream/status" target="_blank" rel="noreferrer">market feed status</a>.</div>}
  {portfolio?.marking_complete===false&&<div className="alert">Portfolio valuation is incomplete. ORBIT has set available balance to zero and blocked new entries until all open positions receive fresh marks. {(portfolio.marking_warnings??[]).join(" ")}</div>}
  <div className="feedgrid worker-health-grid">{Object.entries(health?.worker_status??{}).map(([name,w]:any)=><div className="feedcard" key={name}><div><Activity size={15}/><b>{name.replaceAll("_"," ")}</b></div><span className={w.consecutive_failures>0?"feedwarn":w.state==="ok"?"feedok":"muted"}>{w.state?.toUpperCase()??"STARTING"}{w.consecutive_failures>0?" · "+w.consecutive_failures+" failures":""}</span><small>{w.last_success_age_seconds!=null?"Last success "+w.last_success_age_seconds+"s ago":"No successful cycle recorded yet"}</small><small>{w.last_error?"Last error: "+w.last_error:""}</small></div>)}</div>
 
