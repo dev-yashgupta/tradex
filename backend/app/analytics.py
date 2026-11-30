@@ -168,7 +168,10 @@ class MarketAnalytics:
         candle_age = now_epoch - float(state.get("last_candle_epoch", 0))
         book_fresh = 0 <= book_age <= settings.max_scalp_signal_age_seconds
         candle_fresh = 0 <= candle_age <= settings.max_scalp_candle_age_seconds
-        stream_fresh = book_fresh and candle_fresh
+        market = state["market"]
+        mark_age = now_epoch - float(state.get("last_mark_epoch", 0))
+        mark_fresh = (0 <= mark_age <= settings.max_futures_mark_age_seconds) if market == "futures_market" else True
+        stream_fresh = book_fresh and candle_fresh and mark_fresh
         spread_ok = spread is not None and spread <= settings.max_scalp_spread_bps
         if not spread_ok or not stream_fresh:
             long_score = short_score = 0
@@ -181,7 +184,6 @@ class MarketAnalytics:
         side_score = max(long_score, short_score)
         if side_score >= settings.min_scalp_signal_score:
             signal = "long_watch" if long_score > short_score else "short_watch"
-        market = state["market"]
         funding = float(mark.get("funding_rate", 0) or 0)
         state["signal"] = signal
         state["features"] = {
@@ -191,6 +193,8 @@ class MarketAnalytics:
             "atr_14": round(atr, 8) if atr is not None else None,
             "vwap_20": round(vwap, 8) if vwap is not None else None,
             "spread_bps": round(spread, 3) if spread is not None else None,
+            "best_bid": float(book.get("bid", 0) or 0) or None,
+            "best_ask": float(book.get("ask", 0) or 0) or None,
             "book_imbalance": round(imbalance, 4), "trade_buy_ratio": round(buy_ratio, 4),
             "buy_quote_flow": round(buy_quote, 4), "sell_quote_flow": round(sell_quote, 4),
             "long_score": long_score, "short_score": short_score,
@@ -200,11 +204,14 @@ class MarketAnalytics:
             "closed_1m_candles": len(candles),
             "book_age_seconds": round(book_age, 2) if book_age >= 0 else None,
             "candle_age_seconds": round(candle_age, 2) if candle_age >= 0 else None,
+            "mark_age_seconds": round(mark_age, 2) if mark_age >= 0 else None,
             "book_fresh": book_fresh,
             "candle_fresh": candle_fresh,
+            "mark_fresh": mark_fresh,
             "signal_fresh": stream_fresh and spread_ok,
             "last_book_at": state.get("last_book_at"),
             "last_candle_at": state.get("last_candle_at"),
+            "last_mark_at": state.get("last_mark_at"),
         }
 
     def snapshot(self, market: str | None = None, include_inactive: bool = False) -> list[dict[str, Any]]:
@@ -218,8 +225,11 @@ class MarketAnalytics:
                 continue
             book_age = now - float(state.get("last_book_epoch", 0))
             candle_age = now - float(state.get("last_candle_epoch", 0))
+            mark_age = now - float(state.get("last_mark_epoch", 0))
+            mark_fresh = (0 <= mark_age <= settings.max_futures_mark_age_seconds) if state["market"] == "futures_market" else True
             fresh = (0 <= book_age <= settings.max_scalp_signal_age_seconds
-                     and 0 <= candle_age <= settings.max_scalp_candle_age_seconds)
+                     and 0 <= candle_age <= settings.max_scalp_candle_age_seconds
+                     and mark_fresh)
             signal = state.get("signal", "insufficient_data")
             if not fresh and not include_inactive:
                 continue
@@ -230,6 +240,7 @@ class MarketAnalytics:
                 "age_seconds": round(age, 1),
                 "book_age_seconds": round(book_age, 1) if state.get("last_book_epoch") else None,
                 "candle_age_seconds": round(candle_age, 1) if state.get("last_candle_epoch") else None,
+                "mark_age_seconds": round(mark_age, 1) if state.get("last_mark_epoch") else None,
                 "signal_fresh": fresh})
         result.sort(key=lambda x: max(x["features"].get("long_score", 0), x["features"].get("short_score", 0)), reverse=True)
         return result
