@@ -91,3 +91,22 @@ def test_candle_parser_sorts_and_deduplicates_open_time():
     assert len(parsed) == 2
     assert parsed[0]["open_time"] == 0
     assert parsed[1]["close"] == 102
+
+
+def test_in_sample_position_is_flattened_at_train_test_boundary(monkeypatch):
+    rows = candles()
+    # Avoid an ordinary stop/target exit before the split.
+    rows[23]["high"] = 100.1
+    rows[23]["low"] = 99.9
+    rows[24]["open"] = 99.0
+    signal_once(monkeypatch)
+    split_time = rows[24]["open_time"]
+    report = backtesting.run_backtest(
+        rows, market="spot", strategy="sma_cross", symbol="BTCUSDT", interval="1m",
+        starting_balance=10_000, fee_rate=0, slippage_bps=0,
+        split_timestamp_ms=split_time,
+    )
+    assert report["trades"][0]["entry_time"] < split_time
+    assert report["trades"][0]["exit_time"] == split_time
+    assert report["trades"][0]["exit_reason"] == "train_test_boundary"
+    assert report["out_of_sample_metrics"]["total_trades"] == 0
