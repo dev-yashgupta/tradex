@@ -49,7 +49,7 @@ export default function App(){
   <label>Strategy<select value={btStrategy} onChange={e=>setBtStrategy(e.target.value)}><option value="sma_cross">SMA crossover</option><option value="vwap_momentum">VWAP + momentum</option></select></label>
   <label>Leverage<select value={btLeverage} disabled={btMarket==="spot"} onChange={e=>setBtLeverage(e.target.value)}>{[1,2,3,4,5].map(x=><option key={x} value={x}>{x}x</option>)}</select></label>
   <label>Start (local time)<input type="datetime-local" value={btStart} onChange={e=>setBtStart(e.target.value)}/></label>
-  <label>End (local time)<input type="datetime-local" value={btEnd} onChange={e=>setBtEnd(e.target.value)}/></div>
+  <label>End (local time)<input type="datetime-local" value={btEnd} onChange={e=>setBtEnd(e.target.value)}/></label></div>
   <div className="backtest-actions"><button className="primary" disabled={btBusy} onClick={()=>runBacktest(false)}>{btBusy?"Running…":"Run selected strategy"}</button><button disabled={btBusy} onClick={()=>runBacktest(true)}>Compare both strategies</button><span className="muted">20,000 candle cap · 70/30 chronological split</span></div>
   {btError&&<div className="alert">{btError}</div>}
   {btReport&&<div className="backtest-result"><div className="backtest-result-head"><b>Latest report · {btReport.symbol}</b><span className="tag">{btReport.market?.toUpperCase()} / {btReport.interval}</span></div>
