@@ -1,5 +1,6 @@
 """Allow-listed agent tools. No exchange credentials and no live-order functions exist here."""
 import re
+from datetime import datetime, timezone
 import httpx
 from app.config import settings
 from app.schemas import TradeProposal
@@ -110,8 +111,13 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
         if not candidates:
             return {"error": "No current streaming-derived signal for this symbol."}
         signal = candidates[0]
-        if float(signal.get("age_seconds", 9999)) > settings.max_scalp_signal_age_seconds:
-            return {"error": "Scalping signal is stale."}
+        try:
+            last_event = datetime.fromisoformat(str(signal.get("last_event_at")))
+            age_seconds = (datetime.now(timezone.utc) - last_event).total_seconds()
+        except (TypeError, ValueError):
+            age_seconds = float("inf")
+        if age_seconds > settings.max_scalp_signal_age_seconds or age_seconds < -2:
+            return {"error": "Scalping signal is stale or has an invalid timestamp.", "age_seconds": age_seconds}
         if signal.get("signal") != f"{direction}_watch":
             return {"error": f"No {direction} watch signal for this symbol."}
         return signal
