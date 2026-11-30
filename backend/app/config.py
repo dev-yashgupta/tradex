@@ -50,5 +50,6 @@ class Settings(BaseSettings):
     max_scalp_spread_bps: float = 8
     max_scalp_signal_age_seconds: int = 20
     max_scalp_candle_age_seconds: int = 150
+    max_futures_mark_age_seconds: int = 20
 
 settings = Settings()
