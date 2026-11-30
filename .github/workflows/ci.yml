@@ -53,5 +53,29 @@ jobs:
         run: cmd /c scripts\setup_windows.bat
       - name: Run backend tests in Windows virtual environment
         run: backend\.venv\Scripts\python.exe -m pytest
+      - name: Smoke test FastAPI startup on Windows
+        shell: pwsh
+        run: |
+          $env:MARKET_STREAMING_ENABLED = "false"
+          $env:AUTONOMOUS_PAPER_ENABLED = "false"
+          $env:DATABASE_URL = "sqlite+aiosqlite:///./ci-smoke.db"
+          $server = Start-Process -FilePath ".venv\Scripts\python.exe" -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000") -WorkingDirectory "backend" -PassThru -NoNewWindow
+          try {
+            $health = $null
+            for ($attempt = 0; $attempt -lt 30; $attempt++) {
+              try {
+                $health = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/health" -TimeoutSec 3
+                break
+              } catch {
+                Start-Sleep -Seconds 2
+              }
+            }
+            if ($null -eq $health) { throw "FastAPI did not become healthy within 60 seconds." }
+            if ($health.status -notin @("ok", "degraded")) { throw "Unexpected health response: $($health | ConvertTo-Json -Compress)" }
+            if ($health.live_trading_enabled -ne $false) { throw "Live trading must remain disabled in CI." }
+            Write-Host "FastAPI startup smoke test passed. Mode=$($health.mode), status=$($health.status)"
+          } finally {
+            Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue
+          }
       - name: Build frontend on Windows
         run: npm --prefix frontend run build
