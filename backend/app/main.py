@@ -43,7 +43,11 @@ async def paper_position_monitor(analytics: MarketAnalytics):
     while True:
         try:
             async with SessionLocal() as session:
-                await monitor_open_paper_orders(session)
+                spot_quotes = {
+                    item["symbol"]: item.get("features", {})
+                    for item in analytics.snapshot(market="spot", include_inactive=True)
+                }
+                await monitor_open_paper_orders(session, spot_quotes)
                 await monitor_futures_paper_positions(session, analytics.market_event_snapshot())
         except asyncio.CancelledError:
             raise
