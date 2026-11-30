@@ -2,12 +2,13 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import json
 from types import SimpleNamespace
-from sqlalchemy import select
+from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.db import PaperOrder, FuturesPaperPosition
+from app.db import PaperOrder, FuturesPaperPosition, PortfolioSnapshot
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.futures_paper import unrealized_pnl
 
@@ -223,4 +224,49 @@ async def get_paper_portfolio_snapshot(session: AsyncSession, analytics=None) ->
         "spot_mark_sources": spot_mark_sources,
         "marking_warnings": warnings,
         "mode": "paper",
+    }
+
+
+
+async def record_paper_equity_snapshot(
+    session: AsyncSession, analytics=None, *, force: bool = False,
+) -> dict:
+    """Persist a throttled, restart-safe equity point for paper forward testing."""
+    portfolio = await get_paper_portfolio_snapshot(session, analytics)
+    now = datetime.now(timezone.utc)
+    latest = (await session.execute(
+        select(PortfolioSnapshot).order_by(desc(PortfolioSnapshot.id)).limit(1)
+    )).scalars().first()
+    if latest is not None and not force:
+        previous_time = latest.created_at
+        if previous_time.tzinfo is None:
+            previous_time = previous_time.replace(tzinfo=timezone.utc)
+        elapsed = (now - previous_time).total_seconds()
+        interval = max(1, int(settings.portfolio_snapshot_interval_seconds))
+        if elapsed < interval:
+            await session.rollback()
+            return {
+                "recorded": False, "snapshot_id": latest.id,
+                "next_snapshot_in_seconds": round(interval - elapsed, 1),
+                "portfolio": portfolio,
+            }
+
+    row = PortfolioSnapshot(
+        equity=float(portfolio["equity"]),
+        available_balance=float(portfolio["available_balance"]),
+        realized_pnl=float(portfolio["realized_pnl"]),
+        unrealized_pnl=float(portfolio["unrealized_pnl"]),
+        exposure_pct=float(portfolio["exposure_pct"]),
+        daily_loss_pct=float(portfolio["daily_loss_pct"]),
+        open_positions=int(portfolio["open_positions"]),
+        marking_complete=bool(portfolio["marking_complete"]),
+        warnings_json=json.dumps(portfolio.get("marking_warnings", [])),
+        created_at=now,
+    )
+    session.add(row)
+    await session.commit()
+    await session.refresh(row)
+    return {
+        "recorded": True, "snapshot_id": row.id,
+        "created_at": row.created_at.isoformat(), "portfolio": portfolio,
     }
