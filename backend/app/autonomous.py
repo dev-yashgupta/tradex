@@ -98,6 +98,31 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     if raw:
         try:
             proposal = TradeProposal.model_validate(raw)
+            # Independent post-model gate: require the signal still be live and re-fetch the
+            # current exchange quote/mark immediately before the paper fill.
+            if analytics is None:
+                raise ValueError("Live analytics unavailable; refusing paper proposal.")
+            signal_market = "futures_market" if proposal.market == "futures" else "spot"
+            direction = "long" if proposal.side == "buy" else "short"
+            current_signals = analytics.snapshot(market=signal_market)
+            matching = next((item for item in current_signals
+                if item.get("symbol") == proposal.symbol
+                and item.get("signal") == f"{direction}_watch"
+                and item.get("signal_fresh") is True), None)
+            if matching is None:
+                raise ValueError("Signal expired or no longer matches the proposed direction; no paper position opened.")
+            signal_features = matching.get("features") or {}
+            if not signal_features.get("signal_fresh") or float(signal_features.get("spread_bps") or 999999) > settings.max_scalp_spread_bps:
+                raise ValueError("Fresh spread/order-book validation failed; no paper position opened.")
+            current_price = (
+                await BinancePublicFuturesMarket().get_mark_price(proposal.symbol)
+                if proposal.market == "futures"
+                else await BinancePublicMarket().get_last_price(proposal.symbol)
+            )
+            price_deviation_pct = abs(proposal.entry_price - current_price) / current_price * 100
+            if price_deviation_pct > settings.max_proposal_price_deviation_pct:
+                raise ValueError("Market price moved beyond the allowed proposal deviation; no paper position opened.")
+            proposal = proposal.model_copy(update={"entry_price": current_price})
             if proposal.market == "futures":
                 direction = "long" if proposal.side == "buy" else "short"
                 risk = validate_and_size_futures(
@@ -137,7 +162,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                     session.add(AgentRun(agent="risk_guardian", status="rejected",
                         summary="Spot proposal rejected: " + "; ".join(decision.reasons)[:1800]))
         except Exception as exc:
-            result["execution"] = {"status": "invalid_proposal", "reason": type(exc).__name__}
+            result["execution"] = {"status": "rejected_before_execution", "reason": str(exc)[:300]}
             session.add(AgentRun(agent="risk_guardian", status="error",
                 summary=f"Proposal validation failed: {type(exc).__name__}"))
     else:
