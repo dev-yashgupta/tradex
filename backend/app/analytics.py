@@ -79,7 +79,11 @@ class MarketAnalytics:
                 "last_book_at": None, "last_candle_at": None, "last_trade_at": None, "last_mark_at": None,
                 "signal": "insufficient_data"}
         state = self.states[key]
-        self.latest_events[f"{market}:{symbol}:{kind}"] = event
+        if kind == "mark_price":
+            event_key = f"{market}:{symbol}:mark_price"
+            if event_key not in self.latest_events and len(self.latest_events) >= self.max_symbols:
+                self.latest_events.pop(next(iter(self.latest_events)))
+            self.latest_events[event_key] = event
         now = time.time()
         received_at = event.get("received_at") or datetime.now(timezone.utc).isoformat()
         state["last_event_epoch"] = now
