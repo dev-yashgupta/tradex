@@ -97,3 +97,8 @@ class WalkForwardRequest(BaseModel):
     minimum_training_trades: int = Field(default=5, ge=1, le=100)
     stop_pct_grid: list[float] = Field(default_factory=lambda: [0.002, 0.003, 0.004, 0.006], min_length=2, max_length=6)
     take_profit_rr_grid: list[float] = Field(default_factory=lambda: [1.5, 1.8, 2.0, 2.5], min_length=2, max_length=6)
+
+
+class KillSwitchResetRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmation: str = Field(min_length=1, max_length=40)
