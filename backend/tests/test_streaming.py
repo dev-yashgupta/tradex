@@ -5,13 +5,13 @@ from app.streaming import build_stream_names, build_combined_url, normalize_mark
 
 def test_spot_stream_names_include_scalping_feeds():
     names=build_stream_names("spot",["BTCUSDT"])
-    assert names==["btcusdt@bookTicker","btcusdt@aggTrade","btcusdt@kline_1m"]
+    assert names==["btcusdt@bookTicker","btcusdt@depth20@100ms","btcusdt@aggTrade","btcusdt@kline_1m"]
 
 
 def test_futures_streams_are_routed_by_category():
     public=build_stream_names("futures_public",["BTCUSDT"])
     market=build_stream_names("futures_market",["BTCUSDT"])
-    assert public==["btcusdt@bookTicker"]
+    assert public==["btcusdt@bookTicker","btcusdt@depth20@100ms"]
     assert "btcusdt@markPrice@1s" in market
     assert "btcusdt@aggTrade" in market
     assert "btcusdt@kline_1m" in market
@@ -92,3 +92,20 @@ def test_open_position_symbols_are_pinned_outside_the_top_volume_watchlist():
         assert "XRPUSDT" in supervisor.workers[0].symbols
         assert "SOLUSDT" in supervisor.workers[1].symbols
     asyncio.run(run())
+
+ 
+
+def test_depth_snapshot_normalization_supports_spot_and_futures_shapes():
+    spot = normalize_market_message("spot", {"stream":"btcusdt@depth20@100ms","data":{
+        "lastUpdateId":123,"bids":[["100","2"],["99","3"]],"asks":[["101","1"],["102","4"]]}})
+    assert spot["kind"] == "depth_snapshot"
+    assert spot["payload"]["best_bid"] == 100
+    assert spot["payload"]["best_ask"] == 101
+    assert spot["payload"]["bid_quote_depth"] == 497
+
+    futures = normalize_market_message("futures_public", {"stream":"btcusdt@depth20@100ms","data":{
+        "e":"depthUpdate","E":1,"s":"BTCUSDT","U":10,"u":12,
+        "b":[["100","2"]],"a":[["101","1"]]}})
+    assert futures["kind"] == "depth_snapshot"
+    assert futures["payload"]["update_id"] == 12
+    assert futures["payload"]["first_update_id"] == 10
