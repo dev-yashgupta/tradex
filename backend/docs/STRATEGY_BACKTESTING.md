@@ -48,7 +48,7 @@ These are starter research strategies. They are not validated profitable strateg
 
 ## Train / test split
 
-The default split is chronological 70% in-sample and 30% out-of-sample. The strategy is evaluated through the full chronological candle series, but report metrics separate trades by entry time. The out-of-sample return is chained from the in-sample ending balance so it reflects the additional test-period PnL rather than resetting to initial capital.
+The default split is chronological 70% in-sample and 30% out-of-sample. The strategy is evaluated chronologically. Any position still open at the split is flattened at the first out-of-sample candle open (with adverse slippage) and counted as an in-sample trade. This prevents its later result from leaking into the test period. The out-of-sample return is chained from the in-sample ending balance so it reflects only additional test-period PnL rather than resetting to initial capital.
 
 Do not repeatedly tune parameters against the same out-of-sample period. Reserve a later untouched period for final validation.
 
