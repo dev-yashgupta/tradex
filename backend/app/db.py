@@ -127,3 +127,23 @@ class SystemControl(Base):
     reason = Column(String(300), default="", nullable=False)
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc),
                         onupdate=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class AIAgentTrace(Base):
+    __tablename__ = "ai_agent_traces"
+    id = Column(Integer, primary_key=True)
+    cycle_id = Column(String(40), nullable=False, index=True)
+    agent = Column(String(80), nullable=False)
+    provider = Column(String(40), nullable=False)
+    model = Column(String(120), nullable=False)
+    status = Column(String(20), nullable=False)
+    prompt_chars = Column(Integer, default=0, nullable=False)
+    duration_ms = Column(Integer, default=0, nullable=False)
+    input_tokens = Column(Integer, nullable=True)
+    output_tokens = Column(Integer, nullable=True)
+    total_tokens = Column(Integer, nullable=True)
+    estimated_cost_usd = Column(Float, nullable=True)
+    summary = Column(String(500), default="", nullable=False)
+    error_type = Column(String(100), default="", nullable=False)
+    request_id = Column(String(120), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
