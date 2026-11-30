@@ -84,6 +84,13 @@ async def monitor_futures_paper_positions(
         mark_event = marks.get(position.symbol)
         if not mark_event:
             continue
+        try:
+            received_at = datetime.fromisoformat(str(mark_event.get("received_at")))
+            age_seconds = (datetime.now(timezone.utc) - received_at).total_seconds()
+        except (TypeError, ValueError):
+            continue
+        if age_seconds < -2 or age_seconds > settings.market_stale_after_seconds:
+            continue  # Never act on stale mark prices.
         mark = float(mark_event.get("mark_price") or 0)
         if mark <= 0:
             continue
@@ -152,10 +159,12 @@ async def futures_paper_portfolio(session: AsyncSession) -> dict:
     realized = sum(float(p.realized_pnl or 0) for p in closed)
     unrealized = sum(float(p.unrealized_pnl or 0) + float(p.funding_paid or 0) for p in opened)
     margin_used = sum(float(p.initial_margin) for p in opened)
+    open_fees_paid = sum(float(p.fees_paid or 0) for p in opened)
     notional = sum(float(p.entry_price * p.quantity) for p in opened)
     return {"positions": len(positions), "open_positions": len(opened), "closed_positions": len(closed),
         "realized_pnl": round(realized, 4), "unrealized_pnl": round(unrealized, 4),
         "margin_used": round(margin_used, 4), "open_notional": round(notional, 4),
         "fees_paid": round(sum(float(p.fees_paid or 0) for p in positions), 4),
+        "open_fees_paid": round(open_fees_paid, 4),
         "funding_cashflow": round(sum(float(p.funding_paid or 0) for p in positions), 4),
         "mode": "isolated_futures_paper_approximation"}
