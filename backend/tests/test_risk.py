@@ -23,3 +23,8 @@ def test_futures_is_research_only():
 def test_position_over_risk_budget_rejected():
     result = validate_proposal(proposal(quantity=100), 10000, 0)
     assert not result.approved
+
+def test_spot_leverage_above_one_is_rejected():
+    result = validate_proposal(proposal(leverage=2), 10000, 0)
+    assert not result.approved
+    assert any("Spot paper positions must use 1x" in reason for reason in result.reasons)
