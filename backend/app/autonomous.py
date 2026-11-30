@@ -13,11 +13,21 @@ from app.paper import execute_paper
 from app.execution import adverse_fill_price
 from app.exchange_rules import get_symbol_rules, normalize_paper_order
 from app.futures_execution import validate_and_size_futures, open_futures_paper_position
+from app.control import get_system_control, control_snapshot
 
 
 async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     if settings.trading_mode != "paper" or settings.live_trading_enabled:
         return {"status": "blocked", "reason": "This build permits paper mode only."}
+
+    control = await get_system_control(session)
+    control_state = control_snapshot(control)
+    if control_state["kill_switch"]:
+        return {"status": "kill_switch_active", "reason": control_state["reason"],
+                "control": control_state, "new_entries_allowed": False}
+    if control_state["paused"]:
+        return {"status": "paused", "reason": control_state["reason"],
+                "control": control_state, "new_entries_allowed": False}
 
     candidates = await BinancePublicMarket().scan()
     try:
@@ -237,4 +247,5 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
         "exposure_pct": round(exposure_pct, 3), "daily_loss_pct": round(daily_loss_pct, 4),
     }
     result["mode"] = "autonomous_paper"
+    result["control"] = control_state
     return result
