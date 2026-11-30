@@ -1,0 +1,48 @@
+from datetime import datetime, timezone
+from typing import Literal
+from pydantic import BaseModel, Field, ConfigDict
+
+class MarketCandidate(BaseModel):
+    symbol: str
+    last_price: float
+    change_pct: float
+    quote_volume: float
+    trade_count: int = 0
+    score: float = 0
+    reasons: list[str] = Field(default_factory=list)
+
+class TradeProposal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    symbol: str
+    side: Literal["buy", "sell"]
+    market: Literal["spot", "futures"] = "spot"
+    entry_price: float = Field(gt=0)
+    stop_loss: float = Field(gt=0)
+    take_profit: float = Field(gt=0)
+    quantity: float = Field(gt=0)
+    thesis: str = Field(min_length=10, max_length=2000)
+    confidence: float = Field(ge=0, le=1)
+    horizon_minutes: int = Field(ge=1, le=1440)
+
+class AgentMessage(BaseModel):
+    agent: str
+    status: Literal["ok", "skipped", "error"]
+    summary: str
+    data: dict = Field(default_factory=dict)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+class RiskDecision(BaseModel):
+    approved: bool
+    reasons: list[str]
+    max_notional: float = 0
+
+class PaperTrade(BaseModel):
+    id: int
+    symbol: str
+    side: str
+    quantity: float
+    entry_price: float
+    stop_loss: float
+    take_profit: float
+    status: str
+    created_at: datetime
