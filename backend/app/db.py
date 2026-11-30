@@ -1,7 +1,7 @@
+from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy import Column, Integer, String, Float, DateTime, Text
-from datetime import datetime, timezone
 from app.config import settings
 
 engine = create_async_engine(settings.database_url, echo=False)
@@ -31,16 +31,35 @@ class PaperOrder(Base):
     id = Column(Integer, primary_key=True)
     symbol = Column(String(30), nullable=False)
     side = Column(String(10), nullable=False)
+    market = Column(String(20), default="spot", nullable=False)
     quantity = Column(Float, nullable=False)
     entry_price = Column(Float, nullable=False)
     stop_loss = Column(Float, nullable=False)
     take_profit = Column(Float, nullable=False)
     status = Column(String(20), default="open", nullable=False)
+    exit_price = Column(Float, nullable=True)
+    realized_pnl = Column(Float, nullable=True)
+    fees_paid = Column(Float, default=0, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    closed_at = Column(DateTime, nullable=True)
 
 async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Small additive SQLite migration for local prototypes created with earlier versions.
+        if settings.database_url.startswith("sqlite"):
+            result = await conn.exec_driver_sql("PRAGMA table_info(paper_orders)")
+            columns = {row[1] for row in result.fetchall()}
+            migrations = {
+                "market": "ALTER TABLE paper_orders ADD COLUMN market VARCHAR(20) NOT NULL DEFAULT 'spot'",
+                "exit_price": "ALTER TABLE paper_orders ADD COLUMN exit_price FLOAT",
+                "realized_pnl": "ALTER TABLE paper_orders ADD COLUMN realized_pnl FLOAT",
+                "fees_paid": "ALTER TABLE paper_orders ADD COLUMN fees_paid FLOAT NOT NULL DEFAULT 0",
+                "closed_at": "ALTER TABLE paper_orders ADD COLUMN closed_at DATETIME",
+            }
+            for column, statement in migrations.items():
+                if column not in columns:
+                    await conn.exec_driver_sql(statement)
 
 async def get_session() -> AsyncSession:
     async with SessionLocal() as session:
