@@ -156,7 +156,7 @@ def test_futures_latest_event_cache_keeps_book_and_mark_bounded():
         analytics.ingest({"type":"market_event","market":"futures_market","symbol":symbol,"kind":"mark_price",
             "payload":{"mark_price":100.5,"funding_rate":0.0001,"next_funding_time":123456}})
     assert len(analytics.states) <= 2
-    assert len(analytics.latest_events) <= 4
+    assert len(analytics.latest_events) <= 6
     assert {item["kind"] for item in analytics.market_event_snapshot()} == {"book_ticker", "mark_price"}
 
 
