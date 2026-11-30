@@ -137,6 +137,28 @@ Token usage is available when returned by the provider. Dollar cost remains unkn
 
 `GET /api/health` includes a `worker_status` object for the autonomous cycle worker, paper-position monitor, and open-position watchlist recovery worker. Each entry exposes state, last successful timestamp/age, consecutive failures, and last exception type. Overall health changes to `degraded` while a worker has unresolved consecutive failures; the dashboard shows the same worker-level status.
 
+## One-command Windows 11 setup
+
+From the repository root, run:
+
+```bat
+scripts\setup_windows.bat
+```
+
+Review `backend\.env` and add your Gemini API key (DeepSeek/Anthropic are optional). The setup script preserves an existing `.env` file and installs dependencies without exposing or printing credentials.
+
+Then run:
+
+```bat
+scripts\start_windows.bat
+```
+
+The launcher starts FastAPI and Vite in separate terminal windows, bound to loopback only:
+- Dashboard: http://127.0.0.1:5173
+- API docs: http://127.0.0.1:8000/docs
+
+Close both ORBIT terminal windows to stop the local processes. Live exchange orders remain disabled.
+
 ## Quick start — Windows 11
 
 ### Backend
