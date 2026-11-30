@@ -21,7 +21,7 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 | 4 | Strategy research: indicator signals, paper execution, historical backtests and report persistence | Partial; execution assumptions need stronger validation |
 | 5 | Walk-forward validation and bounded parameter research with untouched test windows | Implemented; CI verified; historical run validation pending |
 | 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | In progress; filters and BBO fills implemented, depth/latency pending |
-| 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; race-safe entry permits and restart recovery implemented; forward-test evidence still pending |
+| 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; race-safe permits, restart recovery and worker health observability implemented; forward-test evidence pending |
 | 8 | Integration/end-to-end tests, security review, local packaging and operator guide | Pending |
 
 ## Completion rules
@@ -44,6 +44,7 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 - CI run `46391658265` passed backend tests and frontend production build for AI provider budgets, traces, usage APIs, and dashboard.
 - Shared portfolio tests cover marked Spot and Futures unrealized P&L and fail-closed missing marks. AI usage reporting distinguishes complete cost totals from partial subtotals; duplicate trace/usage routes are regression-tested.
 - CI run `46407935994` passed backend tests and frontend production build for the shared portfolio valuation, partial-cost accounting, unique route registration, and dashboard mark-pending warning.
+- Background-worker health now distinguishes a running worker from one repeatedly failing. Health exposes last success age, last error type and consecutive failures for autonomous cycles, position monitoring, and open-position watchlist recovery; the dashboard displays those states.
 - Latest CI run `46390270328` passed backend tests and frontend production build, including control-state transitions, pause/kill short-circuit behavior and registered API route tests.
 
 ## Current implementation notes
