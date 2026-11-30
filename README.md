@@ -91,6 +91,27 @@ The dashboard exposes a SQLite-persisted autonomous control state:
 
 Pausing or activating the kill switch does **not** stop public market feeds or open-position monitors. Existing paper positions continue to be evaluated for stop/target/funding events. This is a local paper-trading safety control, not a substitute for an exchange-side emergency control. The API is intended to be bound to loopback for local development.
 
+
+## AI provider budgets, traces and usage
+
+ORBIT applies bounded external-provider calls:
+
+- Maximum provider calls per cycle: `AI_MAX_AGENT_CALLS_PER_CYCLE` (Gemini is reserved first; configured specialist calls use the remaining budget).
+- Provider timeout: `AI_PROVIDER_TIMEOUT_SECONDS`.
+- Whole autonomous AI cycle timeout: `AI_CYCLE_TIMEOUT_SECONDS`.
+- Concurrent provider requests: `AI_MAX_CONCURRENT_CALLS`.
+- Prompt length and output tokens are capped by `AI_MAX_PROMPT_CHARS`, `AI_SPECIALIST_MAX_OUTPUT_TOKENS` and `AI_ORCHESTRATOR_MAX_OUTPUT_TOKENS`.
+- Gemini function calls are capped by `AI_MAX_TOOL_CALLS_PER_CYCLE`.
+
+Each completed, failed or timed-out model task records provider/model, latency, token counts and request ID (when supplied). Raw prompts and API credentials are not saved.
+
+API:
+- `GET /api/ai/traces?limit=50`
+- `GET /api/ai/traces?cycle_id=<cycle-id>`
+- `GET /api/ai/usage?limit=100`
+
+Token usage is available when returned by the provider. Dollar cost remains unknown until you configure current per-million-token rates matching your actual provider account, billing tier and model in `backend/.env`. Do not treat unconfigured cost as zero.
+
 ## Quick start — Windows 11
 
 ### Backend
