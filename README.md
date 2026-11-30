@@ -107,6 +107,11 @@ The dashboard and autonomous risk checks use the same shared Spot/Futures portfo
 
 The conditional database entry permit is enforced inside both Spot and Futures paper executors. It re-checks persisted Pause/Kill state immediately before an entry write, so a proposal generated while the model is reasoning is rejected when the operator activates a stop.
 
+Paper forward-test history:
+- `GET /api/paper/portfolio/history?limit=1440` returns chronological, persisted equity snapshots and marking completeness.
+- The position monitor records snapshots at the configured `PORTFOLIO_SNAPSHOT_INTERVAL_SECONDS` (default 60 seconds), with a database-backed throttle that survives restarts.
+- The API calculates max drawdown using fully marked samples only; incomplete samples remain visible and are never silently treated as valid equity points.
+
 ## AI provider budgets, traces and usage
 
 ORBIT applies bounded external-provider calls:
