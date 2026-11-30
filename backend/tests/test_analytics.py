@@ -68,3 +68,39 @@ def test_historical_warmup_does_not_mark_feed_as_live(monkeypatch):
     assert len(state["candles"]) == 30
     assert state["last_event_epoch"] == 0
     assert engine.snapshot(market="spot") == []
+
+
+def _seed_closed_candles_and_book(analytics):
+    for i in range(21):
+        close = 100 + i * 0.05 + (0.12 if i % 2 else 0)
+        analytics.ingest({"type":"market_event","market":"spot","symbol":"BTCUSDT","kind":"kline",
+            "payload":{"is_closed":True,"open":close-0.02,"high":close+0.03,"low":close-0.04,
+                "close":close,"volume":2.0 if i==20 else 1.0,"open_time":i*60000}})
+    analytics.ingest({"type":"market_event","market":"spot","symbol":"BTCUSDT","kind":"book_ticker",
+        "payload":{"bid":101.0,"ask":101.01,"book_imbalance":0.3,"spread_bps":0.99}})
+
+
+def test_recent_trade_tick_cannot_refresh_stale_order_book(monkeypatch):
+    import app.analytics as analytics_module
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(analytics_module.time, "time", lambda: clock["now"])
+    analytics = MarketAnalytics()
+    _seed_closed_candles_and_book(analytics)
+    assert analytics.snapshot(market="spot")
+    clock["now"] += settings_age := 25.0
+    analytics.ingest({"type":"market_event","market":"spot","symbol":"BTCUSDT","kind":"agg_trade",
+        "payload":{"price":101.0,"quote_quantity":25.0,"aggressor":"buy"}})
+    assert analytics.snapshot(market="spot") == []
+
+
+def test_fresh_order_book_cannot_refresh_stale_closed_candle(monkeypatch):
+    import app.analytics as analytics_module
+    clock = {"now": 1000.0}
+    monkeypatch.setattr(analytics_module.time, "time", lambda: clock["now"])
+    analytics = MarketAnalytics()
+    _seed_closed_candles_and_book(analytics)
+    assert analytics.snapshot(market="spot")
+    clock["now"] += 160.0
+    analytics.ingest({"type":"market_event","market":"spot","symbol":"BTCUSDT","kind":"book_ticker",
+        "payload":{"bid":101.0,"ask":101.01,"book_imbalance":0.3,"spread_bps":0.99}})
+    assert analytics.snapshot(market="spot") == []
