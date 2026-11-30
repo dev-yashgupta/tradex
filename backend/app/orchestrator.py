@@ -165,8 +165,13 @@ class OrbitOrchestrator:
         budget = AICallBudget(maximum=max(0, settings.ai_max_agent_calls_per_cycle))
         # Reserve the chief call first; specialists may use only the remainder.
         if not budget.reserve():
-            return {"status": "blocked", "reason": "AI call budget is zero.",
-                    "cycle_id": cycle_id, "tool_proposal": None, "agent_traces": []}
+            return {
+                "status": "blocked", "reason": "AI call budget is zero.",
+                "cycle_id": cycle_id, "tool_proposal": None, "agent_traces": [],
+                "ai_usage": {"agent_calls": 0, "max_agent_calls": 0,
+                    "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+                    "estimated_cost_usd": None, "cost_estimate_configured": False},
+            }
 
         specialist_messages, traces = await self._specialist_reviews(
             candidates, futures_candidates, live_signals, budget,
