@@ -144,7 +144,7 @@ class MarketDataHub:
                 event["payload"]["flow_buy_ratio"] = buy / (buy + sell) if buy + sell else 0
             self.latest[f"{market}:{symbol}:{kind}"] = event
             self.recent.append(event)
-            feed = "spot" if market == "spot" else ("futures_public" if kind == "book_ticker" else "futures_market")
+            feed = {"spot": "spot", "futures_public": "futures_public", "futures_market": "futures_market"}.get(market, market)
             status = self.status.setdefault(feed, {"feed": feed, "reconnects": 0})
             status["last_event_at"] = event["received_at"]
             status["last_event_kind"] = kind
