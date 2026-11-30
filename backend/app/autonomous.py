@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
-from app.db import AgentRun, PaperOrder, FuturesPaperPosition
+from app.db import AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.orchestrator import OrbitOrchestrator
 from app.schemas import TradeProposal
@@ -44,12 +44,21 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     prior_runs = (await session.execute(select(AgentRun).order_by(desc(AgentRun.id)).limit(12))).scalars().all()
     prior_spot = (await session.execute(select(PaperOrder).order_by(desc(PaperOrder.id)).limit(8))).scalars().all()
     prior_futures = (await session.execute(select(FuturesPaperPosition).order_by(desc(FuturesPaperPosition.id)).limit(8))).scalars().all()
+    prior_backtests = (await session.execute(select(BacktestRun).order_by(desc(BacktestRun.id)).limit(5))).scalars().all()
     memory = [{"agent": r.agent, "status": r.status, "summary": r.summary} for r in reversed(prior_runs)]
     memory.extend([{"type": "spot_paper_trade", "symbol": o.symbol, "side": o.side, "status": o.status,
         "entry": o.entry_price, "exit": o.exit_price, "realized_pnl": o.realized_pnl} for o in prior_spot])
     memory.extend([{"type": "futures_paper_trade", "symbol": p.symbol, "side": p.side, "status": p.status,
         "leverage": p.leverage, "entry": p.entry_price, "exit": p.exit_price,
         "realized_pnl": p.realized_pnl, "funding_cashflow": p.funding_paid} for p in prior_futures])
+    for backtest in prior_backtests:
+        try:
+            report = __import__("json").loads(backtest.result_json)
+            memory.append({"type": "historical_backtest", "symbol": backtest.symbol,
+                "market": backtest.market, "strategy": backtest.strategy, "interval": backtest.interval,
+                "metrics": report.get("metrics", {}), "out_of_sample_metrics": report.get("out_of_sample_metrics")})
+        except (TypeError, ValueError):
+            continue
 
     result = await OrbitOrchestrator().run_cycle(candidates, futures_candidates, memory, live_signals)
     for item in result.get("specialists", []):
