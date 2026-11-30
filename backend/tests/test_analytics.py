@@ -181,3 +181,6 @@ def test_depth_snapshot_is_exposed_as_telemetry_without_changing_signal():
     assert state["features"]["depth_bid_quote"] == 600
     assert state["features"]["depth_ask_quote"] == 400
     assert state["features"]["depth_imbalance"] == 0.2
+    assert state["features"]["depth_bids"] == [[102, 5]]
+    assert state["features"]["depth_asks"] == [[103, 4]]
+    assert state["features"]["depth_age_seconds"] is not None
