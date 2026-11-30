@@ -34,3 +34,37 @@ def test_analytics_exposes_latest_futures_mark_events():
     latest = analytics.market_event_snapshot()
     assert latest[0]["kind"] == "mark_price"
     assert latest[0]["symbol"] == "BTCUSDT"
+
+def test_historical_warmup_does_not_mark_feed_as_live(monkeypatch):
+    import asyncio
+    import time
+    import app.analytics as analytics_module
+
+    now_ms = int(time.time() * 1000)
+    rows = [[i*60000, "100", "101", "99", "100.5", "10", i*60000+59999,
+             "1000", 10, "5", "500", "0"] for i in range(30)]
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return rows
+
+    class FakeClient:
+        def __init__(self, timeout):
+            self.timeout = timeout
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *args):
+            return False
+        async def get(self, url, params):
+            return FakeResponse()
+
+    monkeypatch.setattr(analytics_module.httpx, "AsyncClient", FakeClient)
+    engine = MarketAnalytics()
+    warmed = asyncio.run(engine.warmup(["BTCUSDT"], []))
+    assert warmed == 30
+    state = engine.states["spot:BTCUSDT"]
+    assert len(state["candles"]) == 30
+    assert state["last_event_epoch"] == 0
+    assert engine.snapshot(market="spot") == []
