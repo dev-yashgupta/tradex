@@ -208,7 +208,21 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
             price_deviation_pct = abs(proposal.entry_price - execution_quote) / execution_quote * 100
             if price_deviation_pct > settings.max_proposal_price_deviation_pct:
                 raise ValueError("Market quote moved beyond the allowed proposal deviation; no paper position opened.")
-            depth_levels = signal_features.get("depth_asks" if proposal.side == "buy" else "depth_bids") or []
+            depth_bids = signal_features.get("depth_bids") or []
+            depth_asks = signal_features.get("depth_asks") or []
+            if not depth_bids or not depth_asks:
+                raise ValueError("Both sides of the live order-book depth snapshot are required.")
+            depth_best_bid = max(float(level[0]) for level in depth_bids if len(level) >= 2)
+            depth_best_ask = min(float(level[0]) for level in depth_asks if len(level) >= 2)
+            if depth_best_bid <= 0 or depth_best_ask <= 0 or depth_best_ask < depth_best_bid:
+                raise ValueError("Depth snapshot is invalid or crossed; refusing paper entry.")
+            for depth_price, quote_price in (
+                (depth_best_bid, float(signal_features.get("best_bid") or 0)),
+                (depth_best_ask, float(signal_features.get("best_ask") or 0)),
+            ):
+                if quote_price <= 0 or abs(depth_price - quote_price) / quote_price * 100 > settings.max_proposal_price_deviation_pct:
+                    raise ValueError("Depth snapshot and live BBO disagree; refusing stale-book simulation.")
+            depth_levels = depth_asks if proposal.side == "buy" else depth_bids
             depth_age = signal_features.get("depth_age_seconds")
             if depth_age is None:
                 raise ValueError("Fresh order-book depth is unavailable; refusing a synthetic BBO-only entry.")
