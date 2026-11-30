@@ -11,8 +11,8 @@ async def execute_paper(session: AsyncSession, proposal: TradeProposal, decision
         raise ValueError("Risk guardian rejected proposal: " + "; ".join(decision.reasons))
     if proposal.market != "spot" or proposal.side != "buy":
         raise ValueError("This simulator currently supports Spot buy/long entries only.")
-    slip = settings.paper_slippage_bps / 10_000
-    simulated_entry = proposal.entry_price * (1 + slip)
+    # Proposal entry is already the independently validated adverse simulated fill.
+    simulated_entry = proposal.entry_price
     entry_fee = simulated_entry * proposal.quantity * settings.paper_fee_rate
     order = PaperOrder(symbol=proposal.symbol,side=proposal.side,market="spot",quantity=proposal.quantity,
         entry_price=simulated_entry,stop_loss=proposal.stop_loss,take_profit=proposal.take_profit,
