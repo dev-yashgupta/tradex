@@ -58,7 +58,7 @@ def test_shared_portfolio_includes_marked_spot_and_futures_unrealized_pnl():
                 assert result["equity"] == pytest.approx(9970.25)
                 assert result["available_balance"] == pytest.approx(9740.25)
                 assert result["daily_pnl_proxy"] == pytest.approx(-29.75)
-                assert result["daily_loss_pct"] == pytest.approx(29.75/9970.25*100)
+                assert result["daily_loss_pct"] == pytest.approx(round(29.75/9970.25*100, 4))
         finally:
             await engine.dispose()
     asyncio.run(run())
