@@ -62,7 +62,7 @@ export default function App(){
    if(stopped||disabledByServer)return;
    setWsState(retry===1000?"CONNECTING":"RECONNECTING");
    try{socket=new WebSocket(WS)}catch(error){scheduleReconnect("Could not create the market WebSocket. Check the dashboard URL and Vite server.");return}
-   socket.onopen=()=>{setWsState("CONNECTED");setWsError("");retry=1000};
+   socket.onopen=()=>{if(stopped){socket?.close(1000,"React development effect cleanup");return}setWsState("CONNECTED");setWsError("");retry=1000};
    socket.onmessage=(message)=>{
     try{
      const event=JSON.parse(message.data);
@@ -91,7 +91,7 @@ export default function App(){
    }else if(event.kind==="agg_trade"){setLastTrades(prev=>({...prev,[event.market+":"+event.symbol]:payload}))}
   }
   connect();
-  return()=>{stopped=true;if(timer)window.clearTimeout(timer);socket?.close(1000,"Dashboard unmounted")};
+  return()=>{stopped=true;if(timer)window.clearTimeout(timer);if(socket?.readyState===WebSocket.OPEN||socket?.readyState===WebSocket.CLOSING)socket.close(1000,"Dashboard unmounted");/* If CONNECTING, onopen closes it after the handshake. This avoids aborting the initial StrictMode dev handshake. */};
  },[]);
  useEffect(()=>{refresh();const t=setInterval(refresh,10000);return()=>clearInterval(t)},[]);
  const feedKeys=["spot","futures_public","futures_market","watchlist"];
