@@ -13,6 +13,14 @@ class Settings(BaseSettings):
     paper_monitor_interval_seconds: int = 3
     binance_http_base: str = "https://api.binance.com"
     binance_futures_http_base: str = "https://fapi.binance.com"
+    binance_spot_ws_base: str = "wss://stream.binance.com:9443"
+    binance_futures_ws_public_base: str = "wss://fstream.binance.com/public"
+    binance_futures_ws_market_base: str = "wss://fstream.binance.com/market"
+    market_streaming_enabled: bool = True
+    max_live_stream_symbols: int = 20
+    market_watchlist_refresh_seconds: int = 300
+    market_stale_after_seconds: int = 90
+    websocket_rotate_after_seconds: int = 82800
     quote_asset: str = "USDT"
     min_quote_volume_24h: float = 5_000_000
     max_scan_symbols: int = 40
