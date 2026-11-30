@@ -11,6 +11,8 @@ def validate_proposal(p: TradeProposal, available_balance: float, open_positions
         reasons.append("Futures are research-only until a separately validated futures simulator is implemented.")
     if p.market == "spot" and p.side != "buy":
         reasons.append("Spot simulator accepts buy/long entries only; it does not simulate spot short selling.")
+    if p.market == "spot" and p.leverage != 1:
+        reasons.append("Spot paper positions must use 1x; leverage is only available in the isolated Futures simulator.")
     if p.confidence < settings.min_agent_confidence:
         reasons.append("Agent confidence is below the configured minimum.")
     if p.side == "buy" and p.stop_loss >= p.entry_price:
