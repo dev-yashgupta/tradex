@@ -63,3 +63,8 @@ def test_unrealized_pnl_and_liquidation_direction():
     assert unrealized_pnl("short", 100, 99, 2) == 2
     assert liquidation_triggered("long", 79, 80)
     assert liquidation_triggered("short", 121, 120)
+
+def test_daily_loss_limit_blocks_futures_even_when_margin_is_available():
+    result = validate(current_daily_loss_pct=2.0, max_daily_loss_pct=2.0)
+    assert not result.approved
+    assert any("Daily loss circuit breaker" in reason for reason in result.reasons)
