@@ -13,8 +13,10 @@ async def execute_paper(session: AsyncSession, proposal: TradeProposal, decision
         raise ValueError("This simulator currently supports Spot buy/long entries only.")
     slip = settings.paper_slippage_bps / 10_000
     simulated_entry = proposal.entry_price * (1 + slip)
+    entry_fee = simulated_entry * proposal.quantity * settings.paper_fee_rate
     order = PaperOrder(symbol=proposal.symbol,side=proposal.side,market="spot",quantity=proposal.quantity,
-        entry_price=simulated_entry,stop_loss=proposal.stop_loss,take_profit=proposal.take_profit,status="open")
+        entry_price=simulated_entry,stop_loss=proposal.stop_loss,take_profit=proposal.take_profit,
+        fees_paid=entry_fee,status="open")
     session.add(order)
     await session.commit()
     await session.refresh(order)
@@ -41,14 +43,14 @@ async def monitor_open_paper_orders(session: AsyncSession) -> list[dict]:
         # Conservative simulated market sell: apply adverse slippage on exit.
         exit_fill = current * (1 - slip)
         gross = (exit_fill - order.entry_price) * order.quantity
-        fees = (order.entry_price + exit_fill) * order.quantity * settings.paper_fee_rate
+        closing_fee = exit_fill * order.quantity * settings.paper_fee_rate
         order.exit_price = exit_fill
-        order.fees_paid = fees
-        order.realized_pnl = gross - fees
+        order.fees_paid = float(order.fees_paid or 0) + closing_fee
+        order.realized_pnl = gross - order.fees_paid
         order.status = "closed"
         order.closed_at = datetime.now(timezone.utc)
         closed.append({"id":order.id,"symbol":order.symbol,"reason":exit_reason,
-                       "exit_price":exit_fill,"realized_pnl":order.realized_pnl,"fees_paid":fees})
+                       "exit_price":exit_fill,"realized_pnl":order.realized_pnl,"fees_paid":order.fees_paid})
     if closed:
         await session.commit()
     return closed
