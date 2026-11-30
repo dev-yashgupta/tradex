@@ -287,6 +287,29 @@ class MarketDataSupervisor:
             BinanceStreamWorker("futures_market", "futures_market", settings.binance_futures_ws_market_base, self.hub),
         ]
         self.worker_tasks: list[asyncio.Task] = []
+        self.base_spot_symbols: list[str] = []
+        self.base_futures_symbols: list[str] = []
+        self.priority_spot_symbols: set[str] = set()
+        self.priority_futures_symbols: set[str] = set()
+
+    async def _apply_watchlists(self) -> None:
+        spot = list(dict.fromkeys(self.base_spot_symbols + sorted(self.priority_spot_symbols)))
+        futures = list(dict.fromkeys(self.base_futures_symbols + sorted(self.priority_futures_symbols)))
+        await self.workers[0].set_symbols(spot)
+        await self.workers[1].set_symbols(futures)
+        await self.workers[2].set_symbols(futures)
+
+    async def set_priority_symbols(self, spot_symbols: list[str], futures_symbols: list[str]) -> None:
+        """Keep symbols with open paper positions subscribed even outside the volume-ranked scan."""
+        self.priority_spot_symbols = {
+            str(symbol).upper() for symbol in spot_symbols
+            if symbol and str(symbol).isalnum() and str(symbol).upper().endswith(settings.quote_asset)
+        }
+        self.priority_futures_symbols = {
+            str(symbol).upper() for symbol in futures_symbols
+            if symbol and str(symbol).isalnum() and str(symbol).upper().endswith(settings.quote_asset)
+        }
+        await self._apply_watchlists()
 
     async def refresh_watchlists(self) -> None:
         spot_symbols, futures_symbols, errors = [], [], []
@@ -300,11 +323,15 @@ class MarketDataSupervisor:
             futures_symbols = [row["symbol"] for row in rows]
         except Exception as exc:
             errors.append(f"futures:{type(exc).__name__}")
-        await self.workers[0].set_symbols(spot_symbols)
-        await self.workers[1].set_symbols(futures_symbols)
-        await self.workers[2].set_symbols(futures_symbols)
+        self.base_spot_symbols = spot_symbols
+        self.base_futures_symbols = futures_symbols
+        await self._apply_watchlists()
+        watched_spot = list(dict.fromkeys(self.base_spot_symbols + sorted(self.priority_spot_symbols)))
+        watched_futures = list(dict.fromkeys(self.base_futures_symbols + sorted(self.priority_futures_symbols)))
         await self.hub.set_status("watchlist", "partial" if errors else "updated",
-            spot_symbols=spot_symbols, futures_symbols=futures_symbols, errors=errors,
+            spot_symbols=watched_spot, futures_symbols=watched_futures,
+            priority_spot_symbols=sorted(self.priority_spot_symbols),
+            priority_futures_symbols=sorted(self.priority_futures_symbols), errors=errors,
             refreshed_at=datetime.now(timezone.utc).isoformat())
 
     async def run(self) -> None:
