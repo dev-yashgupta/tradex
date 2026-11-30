@@ -161,7 +161,6 @@ def test_entry_permit_is_granted_only_when_controls_allow_new_entries():
                 await session.rollback()
                 await pause_system(session,"permit denial test")
                 assert await acquire_entry_permit(session) is False
-                await reset_kill_switch(session,RESET_CONFIRMATION) if (await get_system_control(session)).kill_switch else None
                 await resume_system(session)
                 await activate_kill_switch(session,"permit kill test")
                 assert await acquire_entry_permit(session) is False
