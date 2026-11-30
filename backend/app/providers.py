@@ -6,6 +6,7 @@ per-million-token rates are read from settings only when the operator configures
 from __future__ import annotations
 
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -66,7 +67,8 @@ class GeminiProvider:
         finally:
             close = getattr(client.aio, "aclose", None)
             if close:
-                await close()
+                with suppress(Exception):
+                    await close()
 
         usage = getattr(response, "usage_metadata", None)
         input_tokens = _usage_int(usage, "prompt_token_count")
