@@ -5,6 +5,7 @@ monitors remain active so existing paper positions can still be managed.
 """
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import update
 from sqlalchemy.exc import IntegrityError
 
 from app.db import SystemControl
@@ -93,3 +94,26 @@ async def reset_kill_switch(session: AsyncSession, confirmation: str) -> dict:
     await session.commit()
     await session.refresh(control)
     return control_snapshot(control)
+
+
+
+async def acquire_entry_permit(session: AsyncSession) -> bool:
+    """Acquire a DB write barrier before creating a new paper position.
+
+    The conditional UPDATE both rechecks the persisted control state and takes a
+    database write lock held through the caller's subsequent order/position commit.
+    A concurrent Pause/Kill therefore either wins first (permit denied), or waits
+    until the already-authorized simulated entry transaction commits.
+    """
+    await get_system_control(session)
+    result = await session.execute(
+        update(SystemControl)
+        .where(
+            SystemControl.id == CONTROL_ID,
+            SystemControl.paused.is_(False),
+            SystemControl.kill_switch.is_(False),
+        )
+        .values(updated_at=SystemControl.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
