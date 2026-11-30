@@ -43,23 +43,42 @@ class PaperOrder(Base):
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
     closed_at = Column(DateTime, nullable=True)
 
+async def migrate_sqlite_schema(conn):
+    """Apply additive SQLite column migrations for existing local paper ledgers."""
+    migrations_by_table = {
+        "paper_orders": {
+            "market": "ALTER TABLE paper_orders ADD COLUMN market VARCHAR(20) NOT NULL DEFAULT 'spot'",
+            "exit_price": "ALTER TABLE paper_orders ADD COLUMN exit_price FLOAT",
+            "realized_pnl": "ALTER TABLE paper_orders ADD COLUMN realized_pnl FLOAT",
+            "fees_paid": "ALTER TABLE paper_orders ADD COLUMN fees_paid FLOAT NOT NULL DEFAULT 0",
+            "closed_at": "ALTER TABLE paper_orders ADD COLUMN closed_at DATETIME",
+        },
+        "futures_paper_positions": {
+            "realized_pnl": "ALTER TABLE futures_paper_positions ADD COLUMN realized_pnl FLOAT",
+            "fees_paid": "ALTER TABLE futures_paper_positions ADD COLUMN fees_paid FLOAT NOT NULL DEFAULT 0",
+            "funding_paid": "ALTER TABLE futures_paper_positions ADD COLUMN funding_paid FLOAT NOT NULL DEFAULT 0",
+            "funding_rate": "ALTER TABLE futures_paper_positions ADD COLUMN funding_rate FLOAT NOT NULL DEFAULT 0",
+            "next_funding_time": "ALTER TABLE futures_paper_positions ADD COLUMN next_funding_time INTEGER",
+            "last_funding_time": "ALTER TABLE futures_paper_positions ADD COLUMN last_funding_time INTEGER",
+            "status": "ALTER TABLE futures_paper_positions ADD COLUMN status VARCHAR(20) NOT NULL DEFAULT 'open'",
+            "exit_price": "ALTER TABLE futures_paper_positions ADD COLUMN exit_price FLOAT",
+            "exit_reason": "ALTER TABLE futures_paper_positions ADD COLUMN exit_reason VARCHAR(30)",
+            "closed_at": "ALTER TABLE futures_paper_positions ADD COLUMN closed_at DATETIME",
+        },
+    }
+    for table, migrations in migrations_by_table.items():
+        result = await conn.exec_driver_sql(f"PRAGMA table_info({table})")
+        columns = {row[1] for row in result.fetchall()}
+        for column, statement in migrations.items():
+            if column not in columns:
+                await conn.exec_driver_sql(statement)
+
+
 async def init_db():
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-        # Small additive SQLite migration for local prototypes created with earlier versions.
         if settings.database_url.startswith("sqlite"):
-            result = await conn.exec_driver_sql("PRAGMA table_info(paper_orders)")
-            columns = {row[1] for row in result.fetchall()}
-            migrations = {
-                "market": "ALTER TABLE paper_orders ADD COLUMN market VARCHAR(20) NOT NULL DEFAULT 'spot'",
-                "exit_price": "ALTER TABLE paper_orders ADD COLUMN exit_price FLOAT",
-                "realized_pnl": "ALTER TABLE paper_orders ADD COLUMN realized_pnl FLOAT",
-                "fees_paid": "ALTER TABLE paper_orders ADD COLUMN fees_paid FLOAT NOT NULL DEFAULT 0",
-                "closed_at": "ALTER TABLE paper_orders ADD COLUMN closed_at DATETIME",
-            }
-            for column, statement in migrations.items():
-                if column not in columns:
-                    await conn.exec_driver_sql(statement)
+            await migrate_sqlite_schema(conn)
 
 async def get_session() -> AsyncSession:
     async with SessionLocal() as session:
