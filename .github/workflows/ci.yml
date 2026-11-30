@@ -59,7 +59,8 @@ jobs:
           $env:MARKET_STREAMING_ENABLED = "false"
           $env:AUTONOMOUS_PAPER_ENABLED = "false"
           $env:DATABASE_URL = "sqlite+aiosqlite:///./ci-smoke.db"
-          $server = Start-Process -FilePath ".venv\Scripts\python.exe" -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000") -WorkingDirectory "backend" -PassThru -NoNewWindow
+          $python = (Resolve-Path "backend\.venv\Scripts\python.exe").Path
+          $server = Start-Process -FilePath $python -ArgumentList @("-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000") -WorkingDirectory "backend" -PassThru -NoNewWindow
           try {
             $health = $null
             for ($attempt = 0; $attempt -lt 30; $attempt++) {
