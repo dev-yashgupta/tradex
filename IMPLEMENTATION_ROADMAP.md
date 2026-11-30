@@ -21,7 +21,7 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 | 4 | Strategy research: indicator signals, paper execution, historical backtests and report persistence | Partial; execution assumptions need stronger validation |
 | 5 | Walk-forward validation and bounded parameter research with untouched test windows | Implemented; CI verified; historical run validation pending |
 | 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | In progress; filters and BBO fills implemented, depth/latency pending |
-| 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; race-safe permits, restart recovery and worker health observability implemented; forward-test evidence pending |
+| 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; persistent equity snapshots, drawdown history, race-safe permits, restart recovery and worker health observability implemented; actual forward-test evidence pending |
 | 8 | Integration/end-to-end tests, security review, local packaging and operator guide | Pending |
 
 ## Completion rules
@@ -45,6 +45,8 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 - Shared portfolio tests cover marked Spot and Futures unrealized P&L and fail-closed missing marks. AI usage reporting distinguishes complete cost totals from partial subtotals; duplicate trace/usage routes are regression-tested.
 - CI run `46407935994` passed backend tests and frontend production build for the shared portfolio valuation, partial-cost accounting, unique route registration, and dashboard mark-pending warning.
 - Background-worker health now distinguishes a running worker from one repeatedly failing. Health exposes last success age, last error type and consecutive failures for autonomous cycles, position monitoring, and open-position watchlist recovery; the dashboard displays those states.
+- The position monitor persists paper equity snapshots at a configurable, database-throttled interval (default 60 seconds). The history API returns chronological points, marking completeness, and max drawdown from fully marked samples; the dashboard plots the complete equity curve.
+- CI run `46408903223` passed backend tests and frontend production build for snapshot persistence/throttling, history order/drawdown, and the forward-test dashboard.
 - Latest CI run `46390270328` passed backend tests and frontend production build, including control-state transitions, pause/kill short-circuit behavior and registered API route tests.
 
 ## Current implementation notes
