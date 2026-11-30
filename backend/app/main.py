@@ -79,6 +79,20 @@ def _signal_trigger_key(signals: list[dict]) -> tuple | None:
 
 async def autonomous_worker(analytics: MarketAnalytics):
     """Run AI research only when a new fresh signal appears; enforce a cycle cooldown."""
+    # Seed indicator history once so the first actionable signal does not require
+    # waiting for 21 live one-minute candles after every backend restart.
+    try:
+        spot_rows = await BinancePublicMarket().scan(limit=settings.max_live_stream_symbols)
+        futures_rows = await BinancePublicFuturesMarket().scan(limit=settings.max_live_stream_symbols)
+        warmed = await analytics.warmup(
+            [row.symbol for row in spot_rows],
+            [row["symbol"] for row in futures_rows],
+        )
+        _worker_status_update("market_analytics_warmup", "ok", warmed_closed_candles=warmed)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:
+        _worker_status_update("market_analytics_warmup", "error", error_type=type(exc).__name__)
     last_trigger_key = None
     last_attempt_at = 0.0
     poll_seconds = 2.0
@@ -116,6 +130,8 @@ async def autonomous_worker(analytics: MarketAnalytics):
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            # Permit a retry of this signal after the cooldown if the previous cycle crashed.
+            last_trigger_key = None
             _worker_status_update("autonomous_worker", "error", error_type=type(exc).__name__)
             try:
                 async with SessionLocal() as session:
