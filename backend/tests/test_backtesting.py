@@ -62,10 +62,10 @@ def test_futures_backtest_applies_funding_cashflow(monkeypatch):
     report = backtesting.run_backtest(
         rows, market="futures", strategy="sma_cross", symbol="BTCUSDT", interval="1m",
         starting_balance=10_000, fee_rate=0, slippage_bps=0, leverage=2,
-        funding_records=[{"time": rows[23]["close_time"], "rate": 0.001}],
+        funding_records=[{"time": rows[23]["close_time"], "rate": 0.001, "mark_price": 101.0}],
     )
     trade = report["trades"][0]
-    assert trade["funding_cashflow"] < 0  # Positive funding rate debits a long.
+    assert trade["funding_cashflow"] == pytest.approx(-2.02)  # Uses funding mark price, positive rate debits longs.
 
 
 def test_spot_backtest_rejects_leverage():
