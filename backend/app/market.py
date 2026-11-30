@@ -45,6 +45,20 @@ class BinancePublicMarket:
             raise ValueError("Exchange returned an invalid Spot price.")
         return price
 
+    async def get_book_ticker(self, symbol: str) -> dict[str, float]:
+        symbol = symbol.upper().strip()
+        if not symbol.endswith(settings.quote_asset) or not symbol.isalnum():
+            raise ValueError("Only valid configured quote-asset symbols are supported.")
+        url = f"{settings.binance_http_base.rstrip('/')}/api/v3/ticker/bookTicker"
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get(url, params={"symbol": symbol})
+            response.raise_for_status()
+            payload = response.json()
+        bid, ask = float(payload.get("bidPrice", 0)), float(payload.get("askPrice", 0))
+        if bid <= 0 or ask <= 0 or ask < bid:
+            raise ValueError("Exchange returned an invalid Spot book ticker.")
+        return {"bid": bid, "ask": ask}
+
     async def last_prices(self) -> dict[str, float]:
         url = f"{settings.binance_http_base.rstrip('/')}/api/v3/ticker/price"
         async with httpx.AsyncClient(timeout=8) as client:
@@ -91,7 +105,7 @@ class BinancePublicFuturesMarket:
         return ranked[:limit or settings.max_scan_symbols]
 
 
-    async def get_mark_price(self, symbol: str) -> float:
+    async def get_mark_data(self, symbol: str) -> dict:
         symbol = symbol.upper().strip()
         if not symbol.endswith(settings.quote_asset) or not symbol.isalnum():
             raise ValueError("Only valid configured quote-asset perpetual symbols are supported.")
@@ -103,4 +117,22 @@ class BinancePublicFuturesMarket:
         price = float(payload.get("markPrice", 0))
         if price <= 0:
             raise ValueError("Exchange returned an invalid Futures mark price.")
-        return price
+        return payload
+
+    async def get_mark_price(self, symbol: str) -> float:
+        payload = await self.get_mark_data(symbol)
+        return float(payload["markPrice"])
+
+    async def get_book_ticker(self, symbol: str) -> dict[str, float]:
+        symbol = symbol.upper().strip()
+        if not symbol.endswith(settings.quote_asset) or not symbol.isalnum():
+            raise ValueError("Only valid configured quote-asset perpetual symbols are supported.")
+        url = f"{settings.binance_futures_http_base.rstrip('/')}/fapi/v1/ticker/bookTicker"
+        async with httpx.AsyncClient(timeout=8) as client:
+            response = await client.get(url, params={"symbol": symbol})
+            response.raise_for_status()
+            payload = response.json()
+        bid, ask = float(payload.get("bidPrice", 0)), float(payload.get("askPrice", 0))
+        if bid <= 0 or ask <= 0 or ask < bid:
+            raise ValueError("Exchange returned an invalid Futures book ticker.")
+        return {"bid": bid, "ask": ask}
