@@ -66,9 +66,17 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
         if market not in {"spot", "futures_market"}:
             return {"error": "market must be spot or futures_market"}
         limit = max(1, min(int(limit), 20))
-        rows = [x for x in signals if x.get("market") == market]
+        rows = []
+        for item in [x for x in signals if x.get("market") == market][:limit]:
+            row = dict(item)
+            features = dict(row.get("features") or {})
+            # Raw depth levels are consumed by deterministic execution, not model prompts.
+            features.pop("depth_bids", None)
+            features.pop("depth_asks", None)
+            row["features"] = features
+            rows.append(row)
         return {"source": "ORBIT live WebSocket analytics", "market": market,
-                "minimum_score": settings.min_scalp_signal_score, "items": rows[:limit],
+                "minimum_score": settings.min_scalp_signal_score, "items": rows,
                 "warning": "Do not trade solely because a signal exists; inspect spread, freshness, costs and downside."}
 
     def inspect_symbol_tool(symbol: str, interval: str = "1m", limit: int = 40) -> dict:
