@@ -20,8 +20,8 @@ Model identifiers are configurable in `backend/.env`. Verify model access and ID
 
 The backend has a public-only Binance WebSocket market-data supervisor:
 
-- Spot combined streams for `bookTicker`, `aggTrade` and 1-minute klines.
-- USDⓈ-M Futures routed streams: `/public` for `bookTicker`; `/market` for `aggTrade`, `markPrice` and 1-minute klines.
+- Spot combined streams for `bookTicker`, top-20 partial depth snapshots (`depth20@100ms`), `aggTrade` and 1-minute klines.
+- USDⓈ-M Futures routed streams: `/public` for `bookTicker` and top-20 partial depth snapshots (`depth20@100ms`); `/market` for `aggTrade`, `markPrice` and 1-minute klines.
 - Watchlists are refreshed every five minutes from the existing liquid-market scanner.
 - Reconnect with exponential backoff, planned 23-hour connection rotation, feed health/staleness state and bounded subscriber queues.
 - A local FastAPI WebSocket at `/ws/market` broadcasts normalized events to the dashboard.
@@ -29,7 +29,7 @@ The backend has a public-only Binance WebSocket market-data supervisor:
 - A bounded market analytics service merges the split Futures `/public` book-ticker feed with `/market` trades/mark-price/klines by symbol.
 - Deterministic 1m scalping features include SMA trend, momentum, RSI, ATR, rolling VWAP, relative volume, spread, order-book imbalance and recent buy/sell flow.
 - Only fresh watch signals meeting configured thresholds are exposed to the agent tools; signals are research cues, not predictive guarantees.
-- A bounded latest-event cache and short rolling trade-flow window are kept in memory. High-frequency raw ticks are not written to SQLite.
+- A bounded latest-event cache and short rolling trade-flow window are kept in memory. Top-20 depth snapshots are normalized with quote-depth totals for future fill simulation; they are not yet used to calculate partial fills. High-frequency raw ticks are not written to SQLite.
 
 Official Binance references:
 - Spot stream format, combined streams, ping frames and 24h connection duration: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md
