@@ -226,15 +226,12 @@ async def paper_portfolio(session: AsyncSession=Depends(get_session)):
 
 
 @app.post("/api/paper/proposals")
-async def paper_proposal(proposal: TradeProposal,session: AsyncSession=Depends(get_session)):
-    if proposal.market == "futures":
-        raise HTTPException(400,"Use the autonomous Futures paper proposal tool; manual Futures proposal route is disabled.")
-    orders = (await session.execute(select(PaperOrder).where(PaperOrder.status == "open"))).scalars().all()
-    decision = validate_proposal(proposal,settings.paper_starting_balance,len(orders))
-    if not decision.approved:
-        return {"approved":False,"reasons":decision.reasons,"max_notional":decision.max_notional}
-    order = await execute_paper(session,proposal,decision)
-    return {"approved":True,"simulated":True,"order_id":order.id,"max_notional":decision.max_notional}
+async def paper_proposal(proposal: TradeProposal, session: AsyncSession=Depends(get_session)):
+    # Prevent manual/API callers from bypassing the autonomous signal freshness gate.
+    raise HTTPException(
+        403,
+        "Manual paper proposals are disabled. Trades must originate from the autonomous agent cycle and pass fresh-signal, quote, and independent risk checks.",
+    )
 
 
 
