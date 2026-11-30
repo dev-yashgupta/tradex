@@ -77,6 +77,7 @@ class MarketAnalytics:
                 "last_price": None, "last_event_epoch": 0,
                 "last_book_epoch": 0, "last_candle_epoch": 0, "last_trade_epoch": 0, "last_mark_epoch": 0,
                 "last_book_at": None, "last_candle_at": None, "last_trade_at": None, "last_mark_at": None,
+                "last_depth_epoch": 0, "last_depth_at": None, "depth": None,
                 "signal": "insufficient_data"}
         state = self.states[key]
         if kind in {"mark_price", "book_ticker", "depth_snapshot"}:
