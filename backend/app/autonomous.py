@@ -4,7 +4,7 @@ import json
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
-from app.db import AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun
+from app.db import AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.orchestrator import OrbitOrchestrator
 from app.schemas import TradeProposal
@@ -47,6 +47,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     prior_spot = (await session.execute(select(PaperOrder).order_by(desc(PaperOrder.id)).limit(8))).scalars().all()
     prior_futures = (await session.execute(select(FuturesPaperPosition).order_by(desc(FuturesPaperPosition.id)).limit(8))).scalars().all()
     prior_backtests = (await session.execute(select(BacktestRun).order_by(desc(BacktestRun.id)).limit(5))).scalars().all()
+    prior_walk_forward = (await session.execute(select(WalkForwardRun).order_by(desc(WalkForwardRun.id)).limit(5))).scalars().all()
     memory = [{"agent": r.agent, "status": r.status, "summary": r.summary} for r in reversed(prior_runs)]
     memory.extend([{"type": "spot_paper_trade", "symbol": o.symbol, "side": o.side, "status": o.status,
         "entry": o.entry_price, "exit": o.exit_price, "realized_pnl": o.realized_pnl} for o in prior_spot])
@@ -59,6 +60,17 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
             memory.append({"type": "historical_backtest", "symbol": backtest.symbol,
                 "market": backtest.market, "strategy": backtest.strategy, "interval": backtest.interval,
                 "metrics": report.get("metrics", {}), "out_of_sample_metrics": report.get("out_of_sample_metrics")})
+        except (TypeError, ValueError):
+            continue
+    for research in prior_walk_forward:
+        try:
+            report = json.loads(research.result_json)
+            memory.append({"type": "walk_forward_validation", "symbol": research.symbol,
+                "market": research.market, "interval": research.interval,
+                "tested_folds": report.get("tested_fold_count", 0),
+                "positive_oos_fold_ratio": report.get("out_of_sample_positive_fold_ratio", 0),
+                "oos_metrics": report.get("aggregate_out_of_sample_metrics", {}),
+                "status": "research_only_not_promoted"})
         except (TypeError, ValueError):
             continue
 
