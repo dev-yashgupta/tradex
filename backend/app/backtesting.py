@@ -267,7 +267,7 @@ def run_backtest(
                 gross = position["direction"] * (fill - position["entry_price"]) * position["quantity"]
                 closing_fee = fill * position["quantity"] * fee_rate
                 net = gross + position["funding_cashflow"] - position["entry_fee"] - closing_fee
-                equity += net
+                equity += gross + position["funding_cashflow"] - closing_fee
                 trade = {
                     "symbol": symbol, "market": market, "strategy": strategy, "side": "long" if position["direction"] == 1 else "short",
                     "entry_time": position["entry_time"], "exit_time": close_time,
@@ -302,8 +302,7 @@ def run_backtest(
                 initial_margin = notional if market == "spot" else notional / leverage
                 entry_fee = notional * fee_rate
                 if quantity > 0 and initial_margin + entry_fee <= equity:
-                    equity -= entry_fee
-                    position = {"direction": direction, "entry_time": open_time, "entry_price": entry,
+                                position = {"direction": direction, "entry_time": open_time, "entry_price": entry,
                         "quantity": quantity, "stop": stop, "target": target, "entry_fee": entry_fee,
                         "funding_cashflow": 0.0}
 
@@ -314,7 +313,7 @@ def run_backtest(
         gross = position["direction"] * (fill - position["entry_price"]) * position["quantity"]
         closing_fee = fill * position["quantity"] * fee_rate
         net = gross + position["funding_cashflow"] - position["entry_fee"] - closing_fee
-        equity += net
+        equity += gross + position["funding_cashflow"] - closing_fee
         trade = {"symbol": symbol, "market": market, "strategy": strategy,
             "side": "long" if position["direction"] == 1 else "short",
             "entry_time": position["entry_time"], "exit_time": int(last["close_time"]),
