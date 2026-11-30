@@ -87,7 +87,7 @@ def test_recent_trade_tick_cannot_refresh_stale_order_book(monkeypatch):
     analytics = MarketAnalytics()
     _seed_closed_candles_and_book(analytics)
     assert analytics.snapshot(market="spot")
-    clock["now"] += settings_age := 25.0
+    clock["now"] += 25.0
     analytics.ingest({"type":"market_event","market":"spot","symbol":"BTCUSDT","kind":"agg_trade",
         "payload":{"price":101.0,"quote_quantity":25.0,"aggressor":"buy"}})
     assert analytics.snapshot(market="spot") == []
