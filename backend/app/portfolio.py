@@ -244,9 +244,10 @@ async def record_paper_equity_snapshot(
         elapsed = (now - previous_time).total_seconds()
         interval = max(1, int(settings.portfolio_snapshot_interval_seconds))
         if elapsed < interval:
+            latest_id = latest.id
             await session.rollback()
             return {
-                "recorded": False, "snapshot_id": latest.id,
+                "recorded": False, "snapshot_id": latest_id,
                 "next_snapshot_in_seconds": round(interval - elapsed, 1),
                 "portfolio": portfolio,
             }
