@@ -1,5 +1,6 @@
 """Autonomous scan -> live-signal review -> model investigation -> deterministic risk -> paper execution."""
 from datetime import datetime, timezone
+import json
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
@@ -53,7 +54,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
         "realized_pnl": p.realized_pnl, "funding_cashflow": p.funding_paid} for p in prior_futures])
     for backtest in prior_backtests:
         try:
-            report = __import__("json").loads(backtest.result_json)
+            report = json.loads(backtest.result_json)
             memory.append({"type": "historical_backtest", "symbol": backtest.symbol,
                 "market": backtest.market, "strategy": backtest.strategy, "interval": backtest.interval,
                 "metrics": report.get("metrics", {}), "out_of_sample_metrics": report.get("out_of_sample_metrics")})
