@@ -122,3 +122,43 @@ def test_futures_proposal_entry_uses_best_ask_and_retains_mark_reference(monkeyp
     assert pending[0]["entry_price"] == 100.01
     assert pending[0]["funding_rate"] == 0.0001
     assert pending[0]["next_funding_time"] == 1999999999999
+
+
+def test_agent_accepts_real_analytics_snapshot_timestamp_shape(monkeypatch):
+    import app.agent_tools as agent_tools
+    from app.analytics import MarketAnalytics
+
+    analytics = MarketAnalytics()
+    for i in range(21):
+        close = 100 + i * 0.05 + (0.12 if i % 2 else 0)
+        analytics.ingest({"type":"market_event","market":"spot","symbol":"BTCUSDT","kind":"kline",
+            "payload":{"is_closed":True,"open":close-0.02,"high":close+0.03,"low":close-0.04,
+                "close":close,"volume":2.0 if i==20 else 1.0,"open_time":i*60000}})
+    analytics.ingest({"type":"market_event","market":"spot","symbol":"BTCUSDT","kind":"book_ticker",
+        "payload":{"bid":100.0,"ask":100.01,"book_imbalance":0.3,"spread_bps":0.99995}})
+    live_snapshot = analytics.snapshot(market="spot")
+    assert live_snapshot
+    # The timestamp fields live in features in a real MarketAnalytics snapshot.
+    assert "last_book_at" not in live_snapshot[0]
+    assert live_snapshot[0]["features"]["last_book_at"]
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+        def json(self):
+            return {"symbol":"BTCUSDT","price":"100.0"}
+
+    class FakeClient:
+        def __init__(self, timeout): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): return False
+        def get(self,*args,**kwargs): return FakeResponse()
+
+    monkeypatch.setattr(agent_tools.httpx,"Client",FakeClient)
+    pending=[]
+    tools=build_tools(pending,live_snapshot)
+    submit=next(x for x in tools if x.__name__=="submit_paper_trade_proposal_tool")
+    result=submit("BTCUSDT","buy",100.01,99.5,101.5,1,
+                  "proposal from actual MarketAnalytics snapshot shape",0.9)
+    assert result["accepted"] is True
+    assert pending[0]["entry_price"] == 100.01
