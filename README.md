@@ -67,6 +67,17 @@ API:
 
 Backtests are research only. No report enables live execution or automatically promotes a strategy.
 
+
+## Walk-forward strategy validation
+
+The expanding-window walk-forward engine selects bounded strategy parameters using only earlier training candles, then freezes the selection and evaluates it on the next unseen chronological window. It supports the initial SMA crossover and VWAP + momentum strategies for Spot and Futures, with historical funding records for Futures.
+
+- POST `/api/backtests/walk-forward`
+- GET `/api/backtests/walk-forward/recent?limit=20`
+- GET `/api/backtests/walk-forward/{walk_forward_id}`
+
+Each report records fold-specific training selections, out-of-sample trades and aggregate results. Candidate search is capped at 32 combinations per fold. Folds with too few training trades are skipped rather than claiming a result. Prior walk-forward summaries are supplied to the AI research team as evidence for critique; results are not automatically promoted to paper execution. See `backend/docs/WALK_FORWARD_RESEARCH.md`.
+
 ## Quick start — Windows 11
 
 ### Backend
