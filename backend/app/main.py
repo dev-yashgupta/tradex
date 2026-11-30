@@ -58,28 +58,72 @@ def _worker_status_update(name: str, state: str, **details):
     return dict(item)
 
 
+def _signal_trigger_key(signals: list[dict]) -> tuple | None:
+    """Stable identity for fresh actionable signals, keyed to their closed 1m candle."""
+    entries = []
+    for item in signals:
+        features = item.get("features") or {}
+        if item.get("signal_fresh") is not True or features.get("signal_fresh") is not True:
+            continue
+        candle_at = features.get("last_candle_at")
+        if not candle_at:
+            continue
+        entries.append((
+            str(item.get("market") or ""),
+            str(item.get("symbol") or ""),
+            str(item.get("signal") or ""),
+            str(candle_at),
+        ))
+    return tuple(sorted(set(entries))) or None
+
+
 async def autonomous_worker(analytics: MarketAnalytics):
+    """Run AI research only when a new fresh signal appears; enforce a cycle cooldown."""
+    last_trigger_key = None
+    last_attempt_at = 0.0
+    poll_seconds = 2.0
+    cooldown_seconds = max(60, settings.autonomous_interval_seconds)
     while True:
-        _worker_status_update("autonomous_worker", "running")
         try:
-            async with SessionLocal() as session:
-                result = await run_autonomous_cycle(session, analytics)
-            _worker_status_update(
-                "autonomous_worker", "ok",
-                last_cycle_status=str(result.get("status", "unknown")),
-                last_cycle_id=result.get("cycle_id"),
-            )
+            signals = analytics.snapshot(include_inactive=False) if analytics else []
+            trigger_key = _signal_trigger_key(signals)
+            now = time.monotonic()
+            if trigger_key and trigger_key != last_trigger_key and now - last_attempt_at >= cooldown_seconds:
+                last_trigger_key = trigger_key
+                last_attempt_at = now
+                _worker_status_update(
+                    "autonomous_worker", "running",
+                    trigger="fresh_market_signal",
+                    trigger_signal_count=len(signals),
+                    trigger_symbols=sorted({item.get("symbol", "") for item in signals}),
+                )
+                async with SessionLocal() as session:
+                    result = await run_autonomous_cycle(session, analytics)
+                _worker_status_update(
+                    "autonomous_worker", "ok",
+                    last_cycle_status=str(result.get("status", "unknown")),
+                    last_cycle_id=result.get("cycle_id"),
+                    last_cycle_signal_count=len(signals),
+                    last_cycle_execution=(result.get("execution") or {}).get("status", "no_trade"),
+                )
+            else:
+                _worker_status_update(
+                    "autonomous_worker", "waiting_for_signal",
+                    fresh_signal_count=len(signals),
+                    trigger="new_fresh_signal",
+                    cooldown_seconds=cooldown_seconds,
+                )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             _worker_status_update("autonomous_worker", "error", error_type=type(exc).__name__)
             try:
                 async with SessionLocal() as session:
-                    session.add(AgentRun(agent="autonomous_worker",status="error",summary=f"Cycle failed: {type(exc).__name__}"))
+                    session.add(AgentRun(agent="autonomous_worker",status="error",summary=f"Signal-triggered cycle failed: {type(exc).__name__}"))
                     await session.commit()
             except Exception:
                 pass
-        await asyncio.sleep(max(60,settings.autonomous_interval_seconds))
+        await asyncio.sleep(poll_seconds)
 
 
 async def paper_position_monitor(analytics: MarketAnalytics):
