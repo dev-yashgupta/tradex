@@ -117,6 +117,9 @@ class BinancePublicFuturesMarket:
         price = float(payload.get("markPrice", 0))
         if price <= 0:
             raise ValueError("Exchange returned an invalid Futures mark price.")
+        payload["mark_price"] = price
+        payload["funding_rate"] = float(payload.get("lastFundingRate") or 0)
+        payload["next_funding_time"] = int(payload.get("nextFundingTime") or 0) or None
         return payload
 
     async def get_mark_price(self, symbol: str) -> float:
