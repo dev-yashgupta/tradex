@@ -85,8 +85,10 @@ def normalize_market_message(market: str, message: dict[str, Any]) -> dict[str, 
 
 
 class MarketDataHub:
-    def __init__(self, queue_size: int = 300, history_size: int = 300):
+    def __init__(self, queue_size: int = 300, history_size: int = 300, max_tracked_symbols: int = 200):
         self.queue_size = queue_size
+        self.max_tracked_symbols = max(1, max_tracked_symbols)
+        self._symbol_last_seen: dict[str, float] = {}
         self.latest: dict[str, dict[str, Any]] = {}
         self.status: dict[str, dict[str, Any]] = {}
         self.recent: deque[dict[str, Any]] = deque(maxlen=history_size)
@@ -97,6 +99,14 @@ class MarketDataHub:
         event = {**event, "received_at": datetime.now(timezone.utc).isoformat()}
         if event.get("type") == "market_event":
             market, symbol, kind = event["market"], event["symbol"], event["kind"]
+            symbol_key = f"{market}:{symbol}"
+            if symbol_key not in self._symbol_last_seen and len(self._symbol_last_seen) >= self.max_tracked_symbols:
+                oldest = min(self._symbol_last_seen, key=self._symbol_last_seen.get)
+                self._symbol_last_seen.pop(oldest, None)
+                self.trade_flow.pop(oldest, None)
+                for cached_key in [key for key in self.latest if key.startswith(oldest + ":")]:
+                    self.latest.pop(cached_key, None)
+            self._symbol_last_seen[symbol_key] = time.monotonic()
             if kind == "agg_trade":
                 key = f"{market}:{symbol}"
                 flow = self.trade_flow.setdefault(key, deque(maxlen=200))
