@@ -25,7 +25,7 @@ async def execute_paper(session: AsyncSession, proposal: TradeProposal, decision
     await session.refresh(order)
     return order
 
-async def monitor_open_paper_orders(session: AsyncSession) -> list[dict]:
+async def monitor_open_paper_orders(session: AsyncSession, market_quotes: dict[str, dict] | None = None) -> list[dict]:
     orders = (await session.execute(select(PaperOrder).where(PaperOrder.status=="open"))).scalars().all()
     if not orders:
         return []
@@ -43,8 +43,14 @@ async def monitor_open_paper_orders(session: AsyncSession) -> list[dict]:
             exit_reason = "take_profit"
         if not exit_reason:
             continue
-        # Conservative simulated market sell: apply adverse slippage on exit.
-        exit_fill = adverse_fill_price(current, "sell", settings.paper_slippage_bps)
+        # Trigger from the latest ticker; execute at a fresh bid when available.
+        # If the stream quote is stale/missing, fall back to the public ticker.
+        quote = (market_quotes or {}).get(order.symbol, {})
+        bid = float(quote.get("best_bid") or 0)
+        book_age = quote.get("book_age_seconds")
+        use_book = bid > 0 and book_age is not None and 0 <= float(book_age) <= settings.max_scalp_signal_age_seconds
+        exit_reference = bid if use_book else current
+        exit_fill = adverse_fill_price(exit_reference, "sell", settings.paper_slippage_bps)
         try:
             rules = await get_symbol_rules("spot", order.symbol)
             exit_fill = float(round_price(Decimal(str(exit_fill)), rules, "sell"))
@@ -59,6 +65,7 @@ async def monitor_open_paper_orders(session: AsyncSession) -> list[dict]:
         order.status = "closed"
         order.closed_at = datetime.now(timezone.utc)
         closed.append({"id":order.id,"symbol":order.symbol,"reason":exit_reason,
+                       "exit_reference": "best_bid" if use_book else "last_price",
                        "exit_price":exit_fill,"realized_pnl":order.realized_pnl,"fees_paid":order.fees_paid})
     if closed:
         await session.commit()
