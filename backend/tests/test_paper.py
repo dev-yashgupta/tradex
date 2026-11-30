@@ -1,0 +1,48 @@
+import asyncio
+
+import pytest
+from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
+
+from app.config import settings
+from app.db import Base, PaperOrder
+from app.market import BinancePublicMarket
+from app.paper import execute_paper, monitor_open_paper_orders
+from app.schemas import TradeProposal, RiskDecision
+
+
+def test_spot_paper_reserves_entry_fee_and_adds_exit_fee(monkeypatch):
+    async def run():
+        monkeypatch.setattr(settings, "paper_slippage_bps", 0.0)
+        monkeypatch.setattr(settings, "paper_fee_rate", 0.001)
+
+        async def fake_last_prices(self):
+            return {"BTCUSDT": 102.0}
+
+        monkeypatch.setattr(BinancePublicMarket, "last_prices", fake_last_prices)
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with engine.begin() as connection:
+            await connection.run_sync(Base.metadata.create_all)
+        sessions = async_sessionmaker(engine, expire_on_commit=False)
+        try:
+            async with sessions() as session:
+                proposal = TradeProposal(
+                    symbol="BTCUSDT", side="buy", market="spot", entry_price=100.0,
+                    stop_loss=99.0, take_profit=102.0, quantity=1.0,
+                    thesis="Spot paper test with deterministic fee accounting",
+                    confidence=0.9, horizon_minutes=5,
+                )
+                decision = RiskDecision(approved=True, reasons=[], max_notional=100.0)
+                order = await execute_paper(session, proposal, decision)
+                assert order.status == "open"
+                assert order.fees_paid == pytest.approx(0.1)
+
+                closed = await monitor_open_paper_orders(session)
+                assert len(closed) == 1
+                await session.refresh(order)
+                assert order.status == "closed"
+                assert order.fees_paid == pytest.approx(0.202)
+                assert order.realized_pnl == pytest.approx(1.798)
+        finally:
+            await engine.dispose()
+
+    asyncio.run(run())
