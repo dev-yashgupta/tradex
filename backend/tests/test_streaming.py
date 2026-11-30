@@ -109,3 +109,18 @@ def test_depth_snapshot_normalization_supports_spot_and_futures_shapes():
     assert futures["kind"] == "depth_snapshot"
     assert futures["payload"]["update_id"] == 12
     assert futures["payload"]["first_update_id"] == 10
+
+
+
+def test_futures_depth_events_update_public_feed_health():
+    async def run():
+        hub = MarketDataHub()
+        await hub.publish({
+            "type": "market_event", "market": "futures_public", "symbol": "BTCUSDT",
+            "kind": "depth_snapshot",
+            "payload": {"bids": [[100, 1]], "asks": [[101, 1]]},
+        })
+        feeds = {item["feed"]: item for item in hub.status_snapshot()}
+        assert feeds["futures_public"]["last_event_kind"] == "depth_snapshot"
+        assert feeds["futures_market"].get("last_event_kind") is None
+    asyncio.run(run())
