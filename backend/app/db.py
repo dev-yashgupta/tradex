@@ -64,3 +64,31 @@ async def init_db():
 async def get_session() -> AsyncSession:
     async with SessionLocal() as session:
         yield session
+
+
+class FuturesPaperPosition(Base):
+    __tablename__ = "futures_paper_positions"
+    id = Column(Integer, primary_key=True)
+    symbol = Column(String(30), nullable=False)
+    side = Column(String(10), nullable=False)  # long / short
+    quantity = Column(Float, nullable=False)
+    leverage = Column(Integer, nullable=False)
+    entry_price = Column(Float, nullable=False)
+    mark_price = Column(Float, nullable=False)
+    stop_loss = Column(Float, nullable=False)
+    take_profit = Column(Float, nullable=False)
+    initial_margin = Column(Float, nullable=False)
+    maintenance_margin_rate = Column(Float, nullable=False)
+    estimated_liquidation_price = Column(Float, nullable=False)
+    unrealized_pnl = Column(Float, default=0, nullable=False)
+    realized_pnl = Column(Float, nullable=True)
+    fees_paid = Column(Float, default=0, nullable=False)
+    funding_paid = Column(Float, default=0, nullable=False)
+    funding_rate = Column(Float, default=0, nullable=False)
+    next_funding_time = Column(Integer, nullable=True)
+    last_funding_time = Column(Integer, nullable=True)
+    status = Column(String(20), default="open", nullable=False)
+    exit_price = Column(Float, nullable=True)
+    exit_reason = Column(String(30), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    closed_at = Column(DateTime, nullable=True)
