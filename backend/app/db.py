@@ -1,7 +1,7 @@
 from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncSession
 from sqlalchemy.orm import DeclarativeBase
-from sqlalchemy import Column, Integer, String, Float, DateTime, Text
+from sqlalchemy import Column, Integer, String, Float, DateTime, Text, Boolean
 from app.config import settings
 
 engine = create_async_engine(settings.database_url, echo=False)
@@ -117,3 +117,13 @@ class WalkForwardRun(Base):
     request_json = Column(Text, nullable=False)
     result_json = Column(Text, nullable=False)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+
+
+class SystemControl(Base):
+    __tablename__ = "system_controls"
+    id = Column(Integer, primary_key=True)
+    paused = Column(Boolean, default=False, nullable=False)
+    kill_switch = Column(Boolean, default=False, nullable=False)
+    reason = Column(String(300), default="", nullable=False)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc),
+                        onupdate=lambda: datetime.now(timezone.utc), nullable=False)
