@@ -15,13 +15,13 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 | Stage | Scope | Status |
 |---|---|---|
 | 0 | Repository audit, architecture, safety boundaries and reproducible CI | Complete; ongoing maintenance |
-| 1 | Core hardening: configuration validation, provider health, feed freshness, position sizing, portfolio ledger and DB migrations | In progress; several risk/accounting controls implemented |
+| 1 | Core hardening: configuration validation, provider health, feed freshness, position sizing, portfolio ledger and DB migrations | In progress; shared marked equity, stale-mark fail-closed checks and additive ledger migrations CI verified |
 | 2 | Binance market data: REST, routed WebSockets, candle warm-up, normalized market events | Implemented; live integration still needs local verification |
 | 3 | Agent runtime: specialist roles, tool allow-list, task/event trace, memory, budgets and failure handling | Implemented baseline; provider timeouts, call/token budgets and persisted traces CI verified; richer task state machine pending |
 | 4 | Strategy research: indicator signals, paper execution, historical backtests and report persistence | Partial; execution assumptions need stronger validation |
 | 5 | Walk-forward validation and bounded parameter research with untouched test windows | Implemented; CI verified; historical run validation pending |
 | 6 | Execution simulation: symbol filters, bid/ask/depth, latency, gaps, fees and realistic paper fills | In progress; filters and BBO fills implemented, depth/latency pending |
-| 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; persistent pause/kill controls implemented, forward-test/reconciliation pending |
+| 7 | Autonomous paper forward-test, pause controls, kill switches, reconciliation and operational dashboard | In progress; race-safe entry permits and restart recovery implemented; forward-test evidence still pending |
 | 8 | Integration/end-to-end tests, security review, local packaging and operator guide | Pending |
 
 ## Completion rules
@@ -45,6 +45,13 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 - Latest CI run `46390270328` passed backend tests and frontend production build, including control-state transitions, pause/kill short-circuit behavior and registered API route tests.
 
 ## Current implementation notes
+
+- The shared portfolio valuation now marks Spot at a fresh best bid (REST BBO fallback, then explicitly labelled last-price proxy) and Futures at fresh mark price. It includes unrealized P&L, open fees, funding and margin. If any open position cannot be marked, available balance is zero and new entries are blocked.
+- The Spot/Futures executors independently acquire a conditional database entry permit. A kill switch activated during model review is tested to block the in-flight proposal before a paper row is created. Market monitoring remains active while paused.
+- Open position symbols are pinned onto the streaming watchlist after restart, even outside the top-volume scan. Futures positions recover missing WebSocket marks/books over public REST, and due funding history must reconcile before an exit is committed.
+- SQLite startup migrations are covered for legacy Spot and Futures ledgers, including missing Futures funding and exit columns.
+- AI usage cost totals are now shown only when both provider input/output rates and token usage are known for every call; otherwise only a labelled partial subtotal is exposed. AI routes are registered once.
+- CI run `46407768501` passed backend tests and frontend production build after the shared portfolio, AI cost accounting, and route clean-up changes.
 
 - The current Futures liquidation estimate is a constant-maintenance-rate approximation, not Binance's tiered liquidation engine.
 - The current OHLCV backtester cannot reconstruct intrabar tick order, order-book queue priority, market impact, partial fills, or full liquidation behavior.
