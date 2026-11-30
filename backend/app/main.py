@@ -354,15 +354,6 @@ async def recent_backtests(limit: int = 20, session: AsyncSession = Depends(get_
     } for row in rows]
 
 
-@app.get("/api/backtests/{backtest_id}")
-async def get_backtest(backtest_id: int, session: AsyncSession = Depends(get_session)):
-    row = await session.get(BacktestRun, backtest_id)
-    if row is None:
-        raise HTTPException(404, "Backtest report not found.")
-    return {"id": row.id, "created_at": row.created_at,
-        "request": json.loads(row.request_json), "result": json.loads(row.result_json)}
-
-
 @app.post("/api/backtests/walk-forward")
 async def create_walk_forward(request: WalkForwardRequest, session: AsyncSession = Depends(get_session)):
     if not request.symbol.endswith("USDT"):
@@ -454,6 +445,15 @@ async def get_walk_forward(walk_forward_id: int, session: AsyncSession = Depends
         raise HTTPException(404, "Walk-forward report not found.")
     return {"id": row.id, "created_at": row.created_at,
             "request": json.loads(row.request_json), "result": json.loads(row.result_json)}
+
+
+@app.get("/api/backtests/{backtest_id}")
+async def get_backtest(backtest_id: int, session: AsyncSession = Depends(get_session)):
+    row = await session.get(BacktestRun, backtest_id)
+    if row is None:
+        raise HTTPException(404, "Backtest report not found.")
+    return {"id": row.id, "created_at": row.created_at,
+        "request": json.loads(row.request_json), "result": json.loads(row.result_json)}
 
 
 @app.get("/")
