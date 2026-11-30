@@ -47,3 +47,28 @@ class PaperTrade(BaseModel):
     take_profit: float
     status: str
     created_at: datetime
+
+
+class BacktestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    symbol: str = Field(pattern=r"^[A-Z0-9]{3,24}$")
+    market: Literal["spot", "futures"] = "spot"
+    strategy: Literal["sma_cross", "vwap_momentum"] = "sma_cross"
+    interval: Literal["1m", "3m", "5m", "15m", "30m", "1h", "2h", "4h"] = "1m"
+    start_time_ms: int = Field(gt=0)
+    end_time_ms: int = Field(gt=0)
+    starting_balance: float = Field(default=10_000, gt=0, le=1_000_000)
+    fee_rate: float | None = Field(default=None, ge=0, le=0.02)
+    slippage_bps: float = Field(default=5, ge=0, le=100)
+    risk_per_trade_pct: float = Field(default=0.25, gt=0, le=2)
+    max_exposure_pct: float = Field(default=20, gt=0, le=100)
+    stop_pct: float = Field(default=0.004, ge=0.001, le=0.05)
+    take_profit_rr: float = Field(default=1.8, ge=1, le=5)
+    leverage: int = Field(default=1, ge=1, le=5)
+    train_fraction: float = Field(default=0.7, ge=0.5, le=0.9)
+
+
+class BacktestCompareRequest(BacktestRequest):
+    strategies: list[Literal["sma_cross", "vwap_momentum"]] = Field(
+        default_factory=lambda: ["sma_cross", "vwap_momentum"], min_length=1, max_length=2
+    )
