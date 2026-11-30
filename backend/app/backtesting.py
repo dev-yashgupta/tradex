@@ -202,6 +202,7 @@ def run_backtest(
     risk_per_trade_pct: float = 0.25, max_exposure_pct: float = 20,
     stop_pct: float = 0.004, take_profit_rr: float = 1.8, leverage: int = 1,
     funding_records: list[dict] | None = None, split_timestamp_ms: int | None = None,
+    trade_start_timestamp_ms: int | None = None,
 ) -> dict:
     if market not in {"spot", "futures"}:
         raise ValueError("market must be spot or futures")
@@ -317,7 +318,8 @@ def run_backtest(
                 position = None
                 equity_curve.append(equity)
 
-        if position is None and equity > 0 and i < len(candles) - 1:
+        if (position is None and equity > 0 and i < len(candles) - 1
+                and (trade_start_timestamp_ms is None or open_time >= trade_start_timestamp_ms)):
             direction_name = strategy_signal(previous, strategy, market)
             if direction_name:
                 direction = 1 if direction_name == "long" else -1
