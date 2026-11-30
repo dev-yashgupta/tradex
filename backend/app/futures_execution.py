@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db import FuturesPaperPosition
 from app.market import BinancePublicFuturesMarket
-from app.control import acquire_entry_permit
+from app.control import acquire_entry_permit, EntryPermitDenied
 from app.backtesting import fetch_funding_history
 from app.execution import adverse_fill_price
 from app.exchange_rules import get_symbol_rules, round_price
@@ -48,7 +48,7 @@ async def open_futures_paper_position(session: AsyncSession, proposal: dict, ris
     if not risk.approved:
         raise ValueError("Futures paper risk rejected: " + "; ".join(risk.reasons))
     if not await acquire_entry_permit(session):
-        raise ValueError("Futures paper entry blocked by operator pause/kill switch.")
+        raise EntryPermitDenied("Futures paper entry blocked by operator pause/kill switch.")
     side = "long" if proposal["side"] == "buy" else "short"
     # Proposal entry is already the independently validated adverse simulated fill.
     entry = float(proposal["entry_price"])
