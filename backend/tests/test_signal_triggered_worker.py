@@ -1,4 +1,4 @@
-from app.main import _signal_trigger_key
+from app.main import _signal_trigger_key, _is_dashboard_market_event
 
 
 def _signal(symbol="BTCUSDT", candle="2026-12-01T10:00:00+00:00", fresh=True):
@@ -47,3 +47,16 @@ def test_signal_trigger_key_ignores_missing_or_stale_depth():
     stale["features"]["depth_age_seconds"] = 5.0
     # The configured max age defaults to two seconds, including the latency budget.
     assert _signal_trigger_key([stale]) is None
+
+
+
+def test_dashboard_websocket_filters_raw_depth_snapshots_only():
+    assert not _is_dashboard_market_event({
+        "type": "market_event", "market": "futures_public",
+        "symbol": "BTCUSDT", "kind": "depth_snapshot",
+    })
+    assert _is_dashboard_market_event({
+        "type": "market_event", "market": "futures_public",
+        "symbol": "BTCUSDT", "kind": "book_ticker",
+    })
+    assert _is_dashboard_market_event({"type": "feed_status", "feed": "futures_public"})
