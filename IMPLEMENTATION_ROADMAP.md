@@ -59,7 +59,7 @@ This roadmap is the source of truth for the step-by-step build. Each stage is co
 - AI usage cost totals are now shown only when both provider input/output rates and token usage are known for every call; otherwise only a labelled partial subtotal is exposed. AI routes are registered once.
 - CI run `46407768501` passed backend tests and frontend production build after the shared portfolio, AI cost accounting, and route clean-up changes.
 
-- Top-20 partial depth snapshots are ingested for Spot and USD-M Futures public feeds. They are telemetry only; the simulator still uses BBO plus fixed adverse slippage and does not yet model depth consumption, partial fills or execution latency.
+- Top-20 partial depth snapshots are ingested for Spot and USD-M Futures public feeds. Autonomous entries now walk the correct book side, calculate weighted-average price and impact, apply configured adverse slippage, add a latency age budget, and reject stale, over-impact or partial-liquidity fills. Partial fills are not persisted as open positions yet; durable partial-fill accounting and calibrated latency replay remain pending.
 - The current Futures liquidation estimate is a constant-maintenance-rate approximation, not Binance's tiered liquidation engine.
 - The current OHLCV backtester cannot reconstruct intrabar tick order, order-book queue priority, market impact, partial fills, or full liquidation behavior.
 - The existing agent trace and paper ledger are not yet a production-grade event-sourced execution ledger.
