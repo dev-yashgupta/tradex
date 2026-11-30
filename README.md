@@ -1,32 +1,45 @@
 # TradeX / ORBIT — Multi-Agent Crypto Trading Research
 
-ORBIT is an agentic crypto-market research and autonomous paper-trading platform. Specialist model providers review market evidence, a Gemini chief agent can call allow-listed market tools, and a deterministic risk guardian validates every proposal before a simulator records a paper position.
+ORBIT is an agentic crypto-market research and **autonomous paper-trading** platform. Specialist model providers review market evidence, a Gemini chief agent can call allow-listed market tools, and a deterministic risk guardian validates every proposal before a simulator records a paper position.
 
-> Safety boundary: paper mode only. There is no authenticated exchange order client or live order-placement endpoint in this build. Futures are discoverable/research-only until a dedicated futures simulator is implemented. Never expose provider or exchange secrets to agents or the frontend.
+> **Safety boundary:** paper mode only. There is no authenticated exchange order client or live order-placement endpoint in this build. Futures are public-data research-only until a dedicated futures simulator is implemented. Never expose provider or exchange secrets to agents or the frontend.
 
 ## Agent team
 
-- Chief orchestrator — Gemini 3.8 Flash: plans investigations, chooses allow-listed tools, examines evidence and may submit one paper proposal per cycle.
-- Market context analyst — DeepSeek Flash: independently reviews liquidity, volume and volatility evidence. It does not claim to search news that has not been supplied.
-- Independent reviewer — Claude Sonnet 5.5: challenges the trade thesis and identifies missing evidence and risks.
+- Chief orchestrator — Gemini: plans investigations, chooses allow-listed tools, examines evidence and may submit one paper proposal per cycle.
+- Market context analyst — DeepSeek: independently reviews Spot/Futures liquidity, volume, volatility and funding evidence.
+- Independent reviewer — Claude: challenges the trade thesis and identifies missing evidence and risks.
 - Technical analysis — Python: computes deterministic candle/volume features; no model training.
 - Risk guardian — Python: applies hard position-size, risk/reward, exposure, daily-loss and confidence gates.
 - Paper executor — Python: simulates Spot buy entries, fees, slippage and stop/target exits.
-- Persistent memory — SQLite: stores agent activity, proposed/accepted simulated trades and outcomes.
+- Persistent memory — SQLite: stores agent activity, paper trades and outcomes.
 
-Models are configurable in backend/.env; verify model access and current identifiers in each provider console.
+Model identifiers are configurable in `backend/.env`. Verify model access and IDs in each provider console before use.
+
+## Real-time market data milestone
+
+The backend has a public-only Binance WebSocket market-data supervisor:
+
+- Spot combined streams for `bookTicker`, `aggTrade` and 1-minute klines.
+- USDⓈ-M Futures routed streams: `/public` for `bookTicker`; `/market` for `aggTrade`, `markPrice` and 1-minute klines.
+- Watchlists are refreshed every five minutes from the existing liquid-market scanner.
+- Reconnect with exponential backoff, planned 23-hour connection rotation, feed health/staleness state and bounded subscriber queues.
+- A local FastAPI WebSocket at `/ws/market` broadcasts normalized events to the dashboard.
+- REST remains available for full market snapshots; WebSockets are for incremental updates.
+- Only a bounded latest-event cache and short rolling trade-flow window are kept in memory. High-frequency raw ticks are not written to SQLite.
+
+Official Binance references:
+- Spot stream format, combined streams, ping frames and 24h connection duration: https://github.com/binance/binance-spot-api-docs/blob/master/web-socket-streams.md
+- USD-M routed WebSocket upgrade notice: https://www.binance.com/en-IN/support/announcement/detail/ebf9b0aa9eca4ff3804eef6fb09ba32a
+- USD-M routed public/market stream paths: https://developers.binance.me/en/docs/products/derivatives-trading-usds-futures/websocket-market-streams/Connect
 
 ## Autonomous testing mode
 
-- TRADING_MODE=paper and LIVE_TRADING_ENABLED=false are enforced.
-- AUTONOMOUS_PAPER_ENABLED=true starts the autonomous research loop when the backend launches.
-- AUTONOMOUS_INTERVAL_SECONDS=180 sets the research-cycle interval.
-- PAPER_MONITOR_INTERVAL_SECONDS=3 controls simulated position monitoring.
-- The scanner uses public Binance Spot market data. No Binance account/API secret is needed.
-- The proposal tool checks the symbol and compares the proposed entry with a fresh ticker quote.
-- Only one new Spot buy proposal may be accepted per cycle.
-- Futures are analysis-only in this milestone; no leverage or futures order is simulated.
-- Simulated results are approximations, not exchange fills. Fee and slippage assumptions are configurable.
+- `TRADING_MODE=paper` and `LIVE_TRADING_ENABLED=false` are enforced.
+- `AUTONOMOUS_PAPER_ENABLED=true` starts the autonomous research loop when the backend launches.
+- Spot paper proposals are gated by deterministic risk checks.
+- Futures market data is visible for research only. No futures leverage or order is simulated yet.
+- Simulated fills are estimates, not guaranteed exchange fills. Fee and slippage assumptions are configurable.
 
 ## Quick start — Windows 11
 
@@ -53,36 +66,26 @@ npm run dev
 ```
 
 Dashboard: http://localhost:5173  
-Backend API docs: http://127.0.0.1:8000/docs
+Backend API docs: http://127.0.0.1:8000/docs  
+Market WebSocket: ws://127.0.0.1:8000/ws/market  
+Feed status: http://127.0.0.1:8000/api/market/stream/status
 
-### Run tests
+## Run tests
 
 ```powershell
 cd backend
 pytest
 ```
 
-## Model routing
-
-- Gemini 3.8 Flash: agent orchestration and function/tool use.
-- DeepSeek Flash: low-cost market-context analysis.
-- Claude Sonnet 5.5: independent thesis review.
-
-Official model docs:
-- https://ai.google.dev/gemini-api/docs/models
-- https://api-docs.deepseek.com/quick_start/pricing/
-- https://platform.claude.com/docs/en/models/overview
-
 ## Development roadmap
 
-1. Verify installation, keys, agent tool calls and paper ledger.
-2. Add Binance Spot and USD-M Futures WebSocket market streams with reconnect/resync.
-3. Add Futures public market/funding research and a separately tested Futures paper simulator.
-4. Implement 1m/5m scalping strategies and realistic backtesting with costs.
-5. Add market-news/on-chain connectors and source-grounded research memory.
-6. Add richer dashboard charts, agent trace inspection and model usage/cost tracking.
-7. Consider live exchange connectivity only after jurisdiction/account checks, testnet, security review and separate explicit authorization.
+1. Validate local install, provider keys, market WebSockets and dashboard stream.
+2. Build a dedicated Futures paper simulator including leverage, margin, funding, liquidation and mark-price handling.
+3. Add 1m/5m scalping strategies and realistic backtesting with commissions, spread and slippage.
+4. Add news/on-chain connectors and source-grounded research memory.
+5. Add model usage/cost reporting and agent trace inspection.
+6. Consider live exchange connectivity only after eligibility, testnet, security and legal checks and explicit separate authorization.
 
 ## Security
 
-Never commit .env, API keys, exchange secrets, account identifiers or private data. Agent tool output is untrusted. Agents can only use explicitly registered research tools and submit a proposal; only deterministic code may approve a paper order. No LLM has access to order-placement credentials.
+Never commit `.env`, API keys, exchange secrets, account identifiers or private data. Market streams are public and require no API key. Agents can only use allow-listed research tools and submit a proposal; only deterministic code may approve a paper order. No LLM has exchange order-placement credentials.
