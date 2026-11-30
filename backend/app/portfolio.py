@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -22,8 +23,24 @@ def _event_age(event: dict) -> float:
 
 
 async def get_paper_portfolio_snapshot(session: AsyncSession, analytics=None) -> dict:
-    spot_rows = (await session.execute(select(PaperOrder))).scalars().all()
-    futures_rows = (await session.execute(select(FuturesPaperPosition))).scalars().all()
+    loaded_spot = (await session.execute(select(PaperOrder))).scalars().all()
+    loaded_futures = (await session.execute(select(FuturesPaperPosition))).scalars().all()
+    # Copy the ledger snapshot into plain values, then release the read transaction
+    # before any REST fallback requests. Operator controls remain responsive.
+    spot_rows = [SimpleNamespace(
+        id=row.id, symbol=row.symbol, side=row.side, status=row.status,
+        quantity=float(row.quantity), entry_price=float(row.entry_price),
+        realized_pnl=row.realized_pnl, fees_paid=row.fees_paid,
+        created_at=row.created_at, closed_at=row.closed_at,
+    ) for row in loaded_spot]
+    futures_rows = [SimpleNamespace(
+        id=row.id, symbol=row.symbol, side=row.side, status=row.status,
+        quantity=float(row.quantity), entry_price=float(row.entry_price),
+        realized_pnl=row.realized_pnl, fees_paid=row.fees_paid,
+        funding_paid=row.funding_paid, initial_margin=float(row.initial_margin),
+        created_at=row.created_at, closed_at=row.closed_at,
+    ) for row in loaded_futures]
+    await session.rollback()
 
     spot_open = [row for row in spot_rows if row.status == "open"]
     spot_closed = [row for row in spot_rows if row.status == "closed"]
