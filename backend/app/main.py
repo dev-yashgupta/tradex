@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, desc
 from app.config import settings
-from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun
+from app.db import init_db, get_session, SessionLocal, AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.autonomous import run_autonomous_cycle
 from app.paper import execute_paper, monitor_open_paper_orders
@@ -17,7 +17,8 @@ from app.risk import validate_proposal
 from app.streaming import MarketDataSupervisor
 from app.analytics import MarketAnalytics
 from app.backtesting import fetch_klines, fetch_funding_history, run_backtest
-from app.schemas import BacktestRequest, BacktestCompareRequest
+from app.schemas import BacktestRequest, BacktestCompareRequest, WalkForwardRequest
+from app.walk_forward import run_walk_forward
 
 
 async def autonomous_worker(analytics: MarketAnalytics):
@@ -360,6 +361,99 @@ async def get_backtest(backtest_id: int, session: AsyncSession = Depends(get_ses
         raise HTTPException(404, "Backtest report not found.")
     return {"id": row.id, "created_at": row.created_at,
         "request": json.loads(row.request_json), "result": json.loads(row.result_json)}
+
+
+@app.post("/api/backtests/walk-forward")
+async def create_walk_forward(request: WalkForwardRequest, session: AsyncSession = Depends(get_session)):
+    if not request.symbol.endswith("USDT"):
+        raise HTTPException(422, "Only USDT pairs are supported.")
+    if request.end_time_ms <= request.start_time_ms:
+        raise HTTPException(422, "end_time_ms must be later than start_time_ms.")
+    now_ms = int(time.time() * 1000)
+    if request.end_time_ms > now_ms:
+        raise HTTPException(422, "Walk-forward end time must be in the past.")
+    max_window = BACKTEST_INTERVAL_MS[request.interval] * 20_000
+    if request.end_time_ms - request.start_time_ms > max_window:
+        raise HTTPException(422, f"Selected interval is limited to 20,000 candles ({request.interval}).")
+    if request.market == "spot" and request.leverage != 1:
+        raise HTTPException(422, "Spot walk-forward research must use 1x leverage.")
+    if request.market == "futures" and request.leverage > settings.paper_futures_max_leverage:
+        raise HTTPException(422, "Requested leverage exceeds configured paper research maximum.")
+
+    try:
+        candles = await fetch_klines(
+            request.market, request.symbol, request.interval,
+            request.start_time_ms, request.end_time_ms, max_candles=20_000,
+        )
+        candles = [c for c in candles if int(c["close_time"]) < now_ms]
+        if len(candles) < 100:
+            raise HTTPException(422, f"Only {len(candles)} closed candles returned; at least 100 are required.")
+        funding = []
+        funding_warning = None
+        fee = request.fee_rate
+        if fee is None:
+            fee = settings.paper_fee_rate if request.market == "spot" else settings.paper_futures_fee_rate
+        if request.market == "futures":
+            funding = await fetch_funding_history(
+                request.symbol, request.start_time_ms, request.end_time_ms, max_records=2_000,
+            )
+            if len(funding) >= 2_000:
+                funding_warning = "Historical funding reached the 2,000-record cap; settlement coverage may be incomplete."
+        result = await asyncio.to_thread(
+            run_walk_forward, candles,
+            market=request.market, symbol=request.symbol, interval=request.interval,
+            strategies=request.strategies, folds=request.folds,
+            initial_train_fraction=request.initial_train_fraction,
+            starting_balance=request.starting_balance, fee_rate=fee,
+            slippage_bps=request.slippage_bps, risk_per_trade_pct=request.risk_per_trade_pct,
+            max_exposure_pct=request.max_exposure_pct, leverage=request.leverage,
+            stop_pct_grid=request.stop_pct_grid, take_profit_rr_grid=request.take_profit_rr_grid,
+            funding_records=funding, minimum_training_trades=request.minimum_training_trades,
+        )
+    except HTTPException:
+        raise
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+    except Exception as exc:
+        raise HTTPException(502, f"Walk-forward market data or simulation failed: {type(exc).__name__}")
+
+    result["funding_record_count"] = len(funding)
+    result["funding_history_warning"] = funding_warning
+    result["data_source"] = "Binance public REST klines and (Futures only) funding history"
+    result["data_is_live"] = False
+    result["research_notice"] = "Walk-forward research only. No strategy is automatically promoted or executed."
+    record = WalkForwardRun(
+        symbol=request.symbol, market=request.market, interval=request.interval, status="completed",
+        request_json=json.dumps(request.model_dump()), result_json=json.dumps(result),
+    )
+    session.add(record)
+    await session.commit()
+    await session.refresh(record)
+    return {"walk_forward_id": record.id, **result}
+
+
+@app.get("/api/backtests/walk-forward/recent")
+async def recent_walk_forward(limit: int = 20, session: AsyncSession = Depends(get_session)):
+    limit = max(1, min(limit, 100))
+    rows = (await session.execute(
+        select(WalkForwardRun).order_by(desc(WalkForwardRun.id)).limit(limit)
+    )).scalars().all()
+    return [{
+        "id": row.id, "symbol": row.symbol, "market": row.market, "interval": row.interval,
+        "status": row.status, "created_at": row.created_at,
+        "tested_fold_count": json.loads(row.result_json).get("tested_fold_count", 0),
+        "out_of_sample_positive_fold_ratio": json.loads(row.result_json).get("out_of_sample_positive_fold_ratio", 0),
+        "aggregate_metrics": json.loads(row.result_json).get("aggregate_out_of_sample_metrics", {}),
+    } for row in rows]
+
+
+@app.get("/api/backtests/walk-forward/{walk_forward_id}")
+async def get_walk_forward(walk_forward_id: int, session: AsyncSession = Depends(get_session)):
+    row = await session.get(WalkForwardRun, walk_forward_id)
+    if row is None:
+        raise HTTPException(404, "Walk-forward report not found.")
+    return {"id": row.id, "created_at": row.created_at,
+            "request": json.loads(row.request_json), "result": json.loads(row.result_json)}
 
 
 @app.get("/")
