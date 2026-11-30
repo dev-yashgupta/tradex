@@ -287,6 +287,10 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                     session.add(AgentRun(agent="risk_guardian", status="rejected",
                         summary="Spot proposal rejected: " + "; ".join(decision.reasons)[:1800]))
         except EntryPermitDenied as exc:
+            await session.rollback()
+            latest_control = await get_system_control(session)
+            control_state = control_snapshot(latest_control)
+            result["control"] = control_state
             result["execution"] = {"status": "blocked_by_operator_control", "reason": str(exc)[:300]}
             session.add(AgentRun(agent="risk_guardian", status="blocked",
                 summary="Paper entry cancelled by persistent operator control."))
