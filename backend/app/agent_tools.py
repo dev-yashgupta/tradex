@@ -202,8 +202,10 @@ def build_tools(pending_proposals: list[dict], live_signals: list[dict] | None =
         try:
             proposal = TradeProposal(symbol=symbol, side="buy" if direction == "long" else "sell",
                 market="futures", entry_price=mark, stop_loss=stop_loss, take_profit=take_profit,
-                quantity=quantity, leverage=leverage, thesis=thesis, confidence=confidence,
-                horizon_minutes=horizon_minutes)
+                quantity=quantity, leverage=leverage,
+                funding_rate=float(market.get("lastFundingRate") or 0),
+                next_funding_time=int(market.get("nextFundingTime") or 0) or None,
+                thesis=thesis, confidence=confidence, horizon_minutes=horizon_minutes)
         except Exception as exc:
             return {"accepted": False, "reason": f"Invalid Futures proposal: {type(exc).__name__}"}
         if pending_proposals:
