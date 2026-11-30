@@ -39,7 +39,7 @@ Official Binance references:
 ## Autonomous testing mode
 
 - `TRADING_MODE=paper` and `LIVE_TRADING_ENABLED=false` are enforced.
-- `AUTONOMOUS_PAPER_ENABLED=true` starts the autonomous research loop when the backend launches.
+- `AUTONOMOUS_PAPER_ENABLED=true` starts the autonomous research loop when the backend launches. The worker triggers a new AI cycle only for a new signal with both sides of a fresh depth snapshot inside the configured latency-age budget.
 - Spot paper proposals are gated by deterministic risk checks.
 - Futures paper positions support isolated long/short simulation up to configurable 5x leverage, with margin reservation, funding cashflows, fees, slippage, mark-price stops/targets and estimated liquidation handling.
 - The liquidation estimate uses a fixed maintenance-margin rate and omits exchange notional tiers/maintenance amounts; it is not Binance-exact. Read `backend/docs/FUTURES_PAPER_MODEL.md` before interpreting simulator results.
