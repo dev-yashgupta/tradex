@@ -77,11 +77,12 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     futures_realized = sum(float(p.realized_pnl or 0) for p in closed_futures)
     equity = max(0.0, settings.paper_starting_balance + spot_realized + futures_realized)
     spot_notional = sum(o.entry_price * o.quantity for o in open_spot)
+    spot_open_fees = sum(float(o.fees_paid or 0) for o in open_spot)
     futures_notional = sum(p.entry_price * p.quantity for p in open_futures)
     futures_margin = sum(p.initial_margin for p in open_futures)
     futures_unrealized = sum(float(p.unrealized_pnl or 0) + float(p.funding_paid or 0) for p in open_futures)
     futures_open_fees = sum(float(p.fees_paid or 0) for p in open_futures)
-    equity = max(0.0, equity + futures_unrealized - futures_open_fees)
+    equity = max(0.0, equity + futures_unrealized - futures_open_fees - spot_open_fees)
     available_balance = max(0.0, equity - spot_notional - futures_margin)
     exposure_notional = spot_notional + futures_notional
     exposure_pct = exposure_notional / equity * 100 if equity else 100
@@ -92,7 +93,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
         if o.closed_at and o.closed_at.date() == today)
     daily_futures = sum(float(p.realized_pnl or 0) for p in closed_futures
         if p.closed_at and p.closed_at.date() == today)
-    daily_loss_pct = max(0.0, -(daily_spot + daily_futures + futures_unrealized)) / max(equity, 1) * 100
+    daily_loss_pct = max(0.0, -(daily_spot + daily_futures + futures_unrealized - spot_open_fees - futures_open_fees)) / max(equity, 1) * 100
 
     raw = result.get("tool_proposal")
     if raw:
@@ -130,6 +131,7 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
                     take_profit=proposal.take_profit, quantity=proposal.quantity, leverage=proposal.leverage,
                     available_balance=available_balance, open_positions=open_count,
                     current_exposure=exposure_notional, equity=equity, confidence=proposal.confidence,
+                    current_daily_loss_pct=daily_loss_pct,
                 )
                 if risk.approved:
                     position = await open_futures_paper_position(session, proposal.model_dump(), risk)
