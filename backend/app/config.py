@@ -9,11 +9,13 @@ class Settings(BaseSettings):
     trading_mode: str = "paper"
     live_trading_enabled: bool = False
     autonomous_paper_enabled: bool = True
-    autonomous_interval_seconds: int = 300
+    autonomous_interval_seconds: int = 180
+    paper_monitor_interval_seconds: int = 3
     binance_http_base: str = "https://api.binance.com"
     quote_asset: str = "USDT"
     min_quote_volume_24h: float = 5_000_000
     max_scan_symbols: int = 40
+    max_proposal_price_deviation_pct: float = 0.20
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.8-flash"
     deepseek_api_key: str = ""
@@ -22,10 +24,13 @@ class Settings(BaseSettings):
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-sonnet-5-5"
     paper_starting_balance: float = 10_000
+    paper_fee_rate: float = 0.001
+    paper_slippage_bps: float = 5
     max_position_risk_pct: float = 0.25
     max_portfolio_exposure_pct: float = 20
     max_daily_loss_pct: float = 2
     max_open_positions: int = 3
     min_risk_reward: float = 1.5
+    min_agent_confidence: float = 0.65
 
 settings = Settings()
