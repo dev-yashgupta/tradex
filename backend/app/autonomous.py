@@ -1,10 +1,12 @@
 """Autonomous scan -> live-signal review -> model investigation -> deterministic risk -> paper execution."""
 from datetime import datetime, timezone
 import json
+import asyncio
+import uuid
 from sqlalchemy import select, desc
 from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
-from app.db import AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun
+from app.db import AgentRun, PaperOrder, FuturesPaperPosition, BacktestRun, WalkForwardRun, AIAgentTrace
 from app.market import BinancePublicMarket, BinancePublicFuturesMarket
 from app.orchestrator import OrbitOrchestrator
 from app.schemas import TradeProposal
@@ -85,7 +87,50 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
         except (TypeError, ValueError):
             continue
 
-    result = await OrbitOrchestrator().run_cycle(candidates, futures_candidates, memory, live_signals)
+    try:
+        result = await asyncio.wait_for(
+            OrbitOrchestrator().run_cycle(candidates, futures_candidates, memory, live_signals),
+            timeout=settings.ai_cycle_timeout_seconds,
+        )
+    except asyncio.TimeoutError:
+        result = {
+            "status": "cycle_timeout",
+            "cycle_id": str(uuid.uuid4()),
+            "reason": "AI cycle exceeded the configured wall-clock budget; no proposal was accepted.",
+            "tool_proposal": None,
+            "agent_traces": [{
+                "agent": "orchestrator_cycle", "provider": "internal", "model": "timeout_guard",
+                "status": "timeout", "prompt_chars": 0,
+                "duration_ms": int(settings.ai_cycle_timeout_seconds * 1000),
+                "input_tokens": None, "output_tokens": None, "total_tokens": None,
+                "estimated_cost_usd": None, "summary": "AI cycle wall-clock timeout",
+                "error_type": "TimeoutError", "request_id": None,
+            }],
+            "ai_usage": {"agent_calls": 0, "max_agent_calls": settings.ai_max_agent_calls_per_cycle,
+                "input_tokens": 0, "output_tokens": 0, "total_tokens": 0,
+                "estimated_cost_usd": None, "cost_estimate_configured": False},
+        }
+
+    trace_cycle_id = result.get("cycle_id") or str(uuid.uuid4())
+    for trace in result.get("agent_traces", []):
+        session.add(AIAgentTrace(
+            cycle_id=trace_cycle_id,
+            agent=str(trace.get("agent", "unknown"))[:80],
+            provider=str(trace.get("provider", "unknown"))[:40],
+            model=str(trace.get("model", "unknown"))[:120],
+            status=str(trace.get("status", "unknown"))[:20],
+            prompt_chars=int(trace.get("prompt_chars") or 0),
+            duration_ms=int(trace.get("duration_ms") or 0),
+            input_tokens=trace.get("input_tokens"),
+            output_tokens=trace.get("output_tokens"),
+            total_tokens=trace.get("total_tokens"),
+            estimated_cost_usd=trace.get("estimated_cost_usd"),
+            summary=str(trace.get("summary") or "")[:500],
+            error_type=str(trace.get("error_type") or "")[:100],
+            request_id=str(trace.get("request_id"))[:120] if trace.get("request_id") else None,
+        ))
+    result["cycle_id"] = trace_cycle_id
+
     for item in result.get("specialists", []):
         session.add(AgentRun(agent=item.get("agent", "specialist"), status=item.get("status", "error"),
                              summary=item.get("summary", "")))
