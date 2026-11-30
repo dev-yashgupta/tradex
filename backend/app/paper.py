@@ -5,6 +5,9 @@ from app.config import settings
 from app.db import PaperOrder
 from app.market import BinancePublicMarket
 from app.schemas import TradeProposal, RiskDecision
+from app.execution import adverse_fill_price
+from app.exchange_rules import get_symbol_rules, round_price
+from decimal import Decimal
 
 async def execute_paper(session: AsyncSession, proposal: TradeProposal, decision: RiskDecision) -> PaperOrder:
     if not decision.approved:
@@ -41,7 +44,13 @@ async def monitor_open_paper_orders(session: AsyncSession) -> list[dict]:
         if not exit_reason:
             continue
         # Conservative simulated market sell: apply adverse slippage on exit.
-        exit_fill = current * (1 - slip)
+        exit_fill = adverse_fill_price(current, "sell", settings.paper_slippage_bps)
+        try:
+            rules = await get_symbol_rules("spot", order.symbol)
+            exit_fill = float(round_price(Decimal(str(exit_fill)), rules, "sell"))
+        except Exception:
+            # Existing paper positions must still be closable during an exchangeInfo outage.
+            pass
         gross = (exit_fill - order.entry_price) * order.quantity
         closing_fee = exit_fill * order.quantity * settings.paper_fee_rate
         order.exit_price = exit_fill
