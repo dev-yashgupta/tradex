@@ -1,24 +1,38 @@
 # ORBIT agent design and safety contract
 
 ## Autonomy mode
-The default and only enabled execution mode in this repository is **fully autonomous paper trading**. Agents may independently research markets and create paper proposals. Every proposal must pass the deterministic risk guardian before it is inserted as a simulated paper order.
+The enabled testing mode is **fully autonomous paper trading**. Agents may independently investigate markets, invoke allow-listed tools and submit at most one proposal per cycle. Every proposal is validated by deterministic Python before a simulator records a paper position.
 
 ## Agent roles
-- Chief orchestrator: Gemini 3.8 Flash; plans investigations, chooses approved read-only tools and summarizes results.
-- News intelligence: DeepSeek Flash; classifies supplied news/context. It must not invent sources or facts.
-- Independent researcher: Claude Sonnet 5.5; challenges the thesis and records counterarguments.
-- Technical analyst: deterministic Python indicators and market-data calculations.
-- Risk guardian: deterministic Python only. It is not an LLM and cannot be overruled by an agent.
-- Paper executor: simulation only. There are no exchange order endpoints in the first milestone.
-
-## Tool boundaries
-AI tools are allow-listed read-only market/research tools plus proposal creation. The paper proposal tool checks symbol, current price, order size, stop/target relationship and risk budgets. Do not expose API credentials to tools or prompts.
+- Chief orchestrator: Gemini; plans investigation, calls market tools and chooses whether to propose a trade.
+- Market context analyst: DeepSeek; reviews liquid-market and streaming feature snapshots.
+- Independent reviewer: Claude; challenges the strategy thesis and identifies missing evidence/costs.
+- Technical analytics: Python; consumes Spot/Futures WebSocket events and produces 1m scalping features.
+- Risk guardian: deterministic Python only; cannot be overruled by an LLM.
+- Spot paper executor: simulates long-only spot entries, fees/slippage and exits.
+- Futures paper executor: simulates isolated linear USD-M long/short positions up to configured leverage using mark price, funding, fees and approximate liquidation.
 
 ## Required loop
-Observe market -> plan research -> call tools -> delegate specialist review -> synthesize evidence -> create paper proposal only when evidence is sufficient -> deterministic risk validation -> simulated execution -> persist audit trail -> evaluate outcomes.
+Observe live market -> score 1m features -> find fresh watch signals -> plan research -> inspect Spot/Futures snapshot -> delegate specialist review -> synthesize evidence -> optionally create one paper proposal -> deterministic risk validation -> paper execution -> monitor mark/price exits and funding -> persist outcome and audit trail -> evaluate.
+
+## Tool boundaries
+- AI tools are explicitly allow-listed read-only market/research functions plus proposal creation.
+- Proposal tools require a fresh matching live signal and a fresh exchange quote/mark price.
+- The Futures paper tool cannot call an exchange order endpoint.
+- Never expose API credentials to agent context or model tools.
+- No model can change configured risk constraints.
+
+## Futures simulator limitations
+- Isolated linear USD-M approximation only.
+- Fixed maintenance-margin rate (default 0.5%); no tier-specific maintenance amount.
+- No cross margin, hedge-mode offsets, collateral haircuts, ADL or exchange liquidation engine.
+- Funding is simulated once per observed next-funding timestamp.
+- See backend/docs/FUTURES_PAPER_MODEL.md for assumptions.
+- Never describe the estimated liquidation price as Binance-exact.
 
 ## Fail-closed rules
-- If the model/provider is unavailable, skip AI-dependent action and log the failure.
-- Invalid JSON, stale prices, missing evidence, risk rejection or risk-engine errors must result in no simulated order.
-- A futures proposal is research-only until a separately tested futures simulator exists.
-- Do not add live execution through a model tool.
+- Provider failure, invalid output, stale data, insufficient closed candles, missing order-book spread or no signal means no new proposal.
+- No trade is a correct autonomous result.
+- Futures positions must not be opened when initial margin, risk budget, notional exposure, leverage, stop-loss or reward/risk constraints fail.
+- Stale/missing mark-price feed is a monitoring failure and must never be treated as evidence of safety.
+- Live exchange orders remain disabled. Do not add live execution through a model tool.
