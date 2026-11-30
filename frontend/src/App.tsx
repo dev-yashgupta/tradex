@@ -67,15 +67,15 @@ export default function App(){
    <span>{control?.new_entries_allowed?"New paper entries allowed after all signal and risk gates.":"New proposals are blocked."} Existing paper positions continue to be monitored.</span>
   </div>
   <div className="controlactions">
-   {#if !control?.kill_switch}
-    <button disabled={controlBusy} onClick={()=>controlAction(control?.paused?"resume":"pause")}>{control?.paused?"Resume":"Pause"}</button>
-    <button className="danger" disabled={controlBusy} onClick={()=>{if(killArmed){controlAction("kill")}else{setKillArmed(true)}}}>{killArmed?"Confirm kill switch":"Kill switch"}</button>
-   {:else}
+   {control?.kill_switch ? (
     <button className="danger" disabled={controlBusy} onClick={()=>{if(resetArmed){controlAction("reset")}else{setResetArmed(true)}}}>{resetArmed?"Confirm reset":"Reset kill switch"}</button>
-   {/if}
-   {#if killArmed||resetArmed}
-    <button disabled={controlBusy} onClick={()=>{setKillArmed(false);setResetArmed(false)}}>Cancel</button>
-   {/if}
+   ) : (
+    <>
+     <button disabled={controlBusy} onClick={()=>controlAction(control?.paused?"resume":"pause")}>{control?.paused?"Resume":"Pause"}</button>
+     <button className="danger" disabled={controlBusy} onClick={()=>{if(killArmed){controlAction("kill")}else{setKillArmed(true)}}}>{killArmed?"Confirm kill switch":"Kill switch"}</button>
+    </>
+   )}
+   {(killArmed||resetArmed)&&<button disabled={controlBusy} onClick={()=>{setKillArmed(false);setResetArmed(false)}}>Cancel</button>}
   </div>
   {controlError&&<div className="controlerror">{controlError}</div>}
  </div>
