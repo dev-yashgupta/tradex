@@ -127,6 +127,11 @@ API:
 
 Token usage is available when returned by the provider. Dollar cost remains unknown until you configure current per-million-token rates matching your actual provider account, billing tier and model in `backend/.env`. Do not treat unconfigured cost as zero.
 
+
+### Background worker health
+
+`GET /api/health` includes a `worker_status` object for the autonomous cycle worker, paper-position monitor, and open-position watchlist recovery worker. Each entry exposes state, last successful timestamp/age, consecutive failures, and last exception type. Overall health changes to `degraded` while a worker has unresolved consecutive failures; the dashboard shows the same worker-level status.
+
 ## Quick start — Windows 11
 
 ### Backend
