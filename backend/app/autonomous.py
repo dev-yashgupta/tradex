@@ -162,6 +162,14 @@ async def run_autonomous_cycle(session: AsyncSession, analytics=None) -> dict:
     raw = result.get("tool_proposal")
     if raw:
         try:
+            # Recheck persistent operator control immediately after the AI returns.
+            # The executor still acquires the conditional write permit at commit time,
+            # closing the race if Pause/Kill is pressed during later quote validation.
+            latest_control = await get_system_control(session)
+            latest_control_state = control_snapshot(latest_control)
+            await session.rollback()
+            if not latest_control_state["new_entries_allowed"]:
+                raise EntryPermitDenied("Operator pause/kill switch changed during AI review.")
             proposal = TradeProposal.model_validate(raw)
             # Independent post-model gate: require the signal still be live and re-fetch the
             # current exchange quote/mark immediately before the paper fill.
