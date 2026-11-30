@@ -11,6 +11,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.db import FuturesPaperPosition
 from app.backtesting import fetch_funding_history
+from app.execution import adverse_fill_price
+from app.exchange_rules import get_symbol_rules, round_price
+from decimal import Decimal
 from app.futures_paper import (
     FuturesRisk, estimate_isolated_liquidation_price, unrealized_pnl,
     funding_payment, liquidation_triggered, validate_futures_paper_proposal,
@@ -155,7 +158,14 @@ async def monitor_futures_paper_positions(
         if not exit_reason:
             continue
 
-        exit_fill = mark * (1 - slip if position.side == "long" else 1 + slip)
+        exit_side = "sell" if position.side == "long" else "buy"
+        exit_fill = adverse_fill_price(mark, exit_side, settings.paper_slippage_bps)
+        try:
+            rules = await get_symbol_rules("futures", position.symbol)
+            exit_fill = float(round_price(Decimal(str(exit_fill)), rules, exit_side))
+        except Exception:
+            # Keep position monitoring operational during a metadata endpoint outage.
+            pass
         raw_pnl = unrealized_pnl(position.side, position.entry_price, exit_fill, position.quantity)
         closing_fee = exit_fill * position.quantity * settings.paper_futures_fee_rate
         total_fees = position.fees_paid + closing_fee
