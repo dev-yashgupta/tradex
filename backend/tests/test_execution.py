@@ -26,3 +26,37 @@ def test_short_fill_applies_adverse_negative_slippage():
 def test_invalid_fill_inputs_are_rejected(price, side, bps):
     with pytest.raises(ValueError):
         adverse_fill_price(price, side, bps)
+
+
+
+def test_depth_fill_walks_asks_and_prices_buy_with_weighted_average():
+    from app.execution import simulate_depth_fill
+    result = simulate_depth_fill([[100, 1], [101, 2]], 2, "buy",
+        max_impact_bps=150, extra_slippage_bps=0)
+    assert result["status"] == "filled"
+    assert result["filled_quantity"] == pytest.approx(2)
+    assert result["average_book_price"] == pytest.approx(100.5)
+    assert result["impact_bps"] == pytest.approx(50)
+    assert result["fill_price"] == pytest.approx(100.5)
+
+
+def test_depth_fill_walks_bids_for_sell_and_reports_partial_liquidity():
+    from app.execution import simulate_depth_fill
+    result = simulate_depth_fill([[100, 1], [99, 1]], 3, "sell",
+        max_impact_bps=200, extra_slippage_bps=0)
+    assert result["status"] == "partial"
+    assert result["filled_quantity"] == pytest.approx(2)
+    assert result["unfilled_quantity"] == pytest.approx(1)
+    assert result["average_book_price"] == pytest.approx(99.5)
+
+
+def test_depth_fill_rejects_stale_book_after_latency_and_impact_cap():
+    from app.execution import simulate_depth_fill
+    stale = simulate_depth_fill([[100, 10]], 1, "buy", depth_age_seconds=1.95,
+        latency_ms=100, max_depth_age_seconds=2)
+    assert stale["status"] == "rejected"
+    assert stale["reason"] == "order_book_too_old_after_latency"
+    impact = simulate_depth_fill([[100, 1], [101, 5]], 2, "buy",
+        max_impact_bps=50, extra_slippage_bps=0)
+    assert impact["status"] == "partial"
+    assert impact["filled_quantity"] == pytest.approx(1)
