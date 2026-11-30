@@ -153,7 +153,11 @@ def round_price(value: Decimal, rules: SymbolRules, side: str) -> Decimal:
     if side not in {"buy", "sell"}:
         raise ValueError("Price side must be buy or sell.")
     rounding = ROUND_CEILING if side == "buy" else ROUND_FLOOR
-    rounded = _round_to_step(value, rules.tick_size, rounding)
+    if rules.tick_size > 0 and rules.min_price > 0:
+        units = ((value - rules.min_price) / rules.tick_size).to_integral_value(rounding=rounding)
+        rounded = rules.min_price + units * rules.tick_size
+    else:
+        rounded = _round_to_step(value, rules.tick_size, rounding)
     if rules.min_price > 0 and rounded < rules.min_price:
         raise ValueError("Rounded price is below Binance PRICE_FILTER minimum.")
     if rules.max_price > 0 and rounded > rules.max_price:
